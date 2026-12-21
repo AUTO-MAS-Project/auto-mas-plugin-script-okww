@@ -149,7 +149,7 @@
   "plugins.okww_adapter.user.config.notify.push_log_mode.options.关闭": "关闭",
   "plugins.okww_adapter.user.config.notify.push_log_mode.options.逐条": "逐条",
   "plugins.okww_adapter.user.config.notify.push_log_mode.options.汇总": "汇总",
-  "plugins.okww_adapter.plan.config.info.mode.options.all": "全局",
+  "plugins.okww_adapter.plan.config.info.mode.options.ALL": "全局",
   "plugins.okww_adapter.plan.config.info.mode.options.Weekly": "每周",
   "plugins.okww_adapter.plan.config.info.mode.options.Rotate": "多天轮换",
   "plugins.okww_adapter.scripts.type.Okww": "ok-ww脚本",
