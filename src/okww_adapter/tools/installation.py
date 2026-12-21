@@ -34,8 +34,8 @@ class NativeSnapshot:
         for script in scripts:
             if type(script).__name__ != "OkwwConfig":
                 continue
-            info = getattr(script, "Info", None)
-            root_path = getattr(info, "RootPath", None)
+            info = getattr(script, "info", None)
+            root_path = getattr(info, "root_path", None)
             if not root_path:
                 continue
             if root_path.resolve() == root.resolve():

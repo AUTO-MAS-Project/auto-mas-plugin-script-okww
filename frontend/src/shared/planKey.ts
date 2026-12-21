@@ -6,21 +6,25 @@ import type { Values } from './nativeConfig'
 const weekdays = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday']
 const dailyFile = 'DailyTask.json'
 const dailyFields: Record<string, string> = {
-  WhichToFarm: 'Which to Farm',
-  WhichTacetSuppressionToFarm: 'Which Tacet Suppression to Farm',
-  WhichForgeryChallengeToFarm: 'Which Forgery Challenge to Farm',
-  MaterialSelection: 'Material Selection',
-  FarmNightmareNestForDailyEcho: 'Farm Nightmare Nest for Daily Echo',
-  AdditionalTasks: 'Additional Tasks to Run After Daily Task',
+  which_to_farm: 'Which to Farm',
+  which_tacet_suppression_to_farm: 'Which Tacet Suppression to Farm',
+  which_forgery_challenge_to_farm: 'Which Forgery Challenge to Farm',
+  material_selection: 'Material Selection',
+  farm_nightmare_nest_for_daily_echo: 'Farm Nightmare Nest for Daily Echo',
+  additional_tasks: 'Additional Tasks to run After Daily task',
 }
 
-type Key = Values & { Configs?: Record<string, Values> }
+type Key = Values & { configs?: Record<string, Values> }
 interface Patch { fields: Values; configs: Record<string, Values>; reset?: boolean }
 
 export function planDays(mode: unknown, count: number) {
   if (mode === 'ALL') return ['ALL']
   if (mode === 'Rotate') return Array.from({ length: count }, (_, index) => 'Day' + (index + 1))
   return weekdays
+}
+
+function slotField(day: string) {
+  return day.startsWith('Day') ? 'day_' + day.slice(3) : day.toLowerCase()
 }
 
 export function dayLabel(day: string, t: (key: string, params?: Record<string, unknown>) => string) {
@@ -30,18 +34,18 @@ export function dayLabel(day: string, t: (key: string, params?: Record<string, u
 
 export function usePlanKey(panel: PluginPanelContext, saves: PanelSaves) {
   const patches = reactive<Record<string, Patch>>({})
-  const mode = computed(() => saves.value('Info', 'Mode'))
-  const rotateDays = computed(() => Number(saves.value('Info', 'RotateDays')))
+  const mode = computed(() => saves.value('info', 'mode'))
+  const rotateDays = computed(() => Number(saves.value('info', 'rotate_days')))
   const days = computed(() => planDays(mode.value, rotateDays.value))
 
   function read(day: string): Key {
     void panel.configRevision.value
-    const raw: unknown = panel.values.value[day]?.Key
+    const raw: unknown = panel.values.value[slotField(day)]?.key
     let key = (typeof raw === 'string' ? JSON.parse(raw) : raw) as Key | undefined
     key ??= {}
     const patch = patches[day]
     if (!patch) return key
-    const configs = patch.reset ? {} : { ...key.Configs }
+    const configs = patch.reset ? {} : { ...key.configs }
     const fields = patch.reset
       ? { ...key, ...Object.fromEntries(Object.keys(dailyFields).map(name => [name, null])) }
       : key
@@ -54,21 +58,21 @@ export function usePlanKey(panel: PluginPanelContext, saves: PanelSaves) {
       if (Object.keys(next).length) configs[file] = next
       else delete configs[file]
     }
-    return { ...fields, ...patch.fields, Configs: configs }
+    return { ...fields, ...patch.fields, configs: configs }
   }
 
   function hasOverrides(day: string): boolean {
     const key = read(day)
     return Object.keys(dailyFields).some(name => key[name] != null)
-      || Object.values(key.Configs ?? {}).some(fields =>
-        Object.keys(fields).some(name => name !== 'Exit After Task')
+      || Object.values(key.configs ?? {}).some(fields =>
+        Object.keys(fields).some(name => name !== 'Exit After task')
       )
   }
 
   function overrides(day: string, file: string): Values {
     const key = read(day)
-    const values = { ...key.Configs?.[file] }
-    delete values['Exit After Task']
+    const values = { ...key.configs?.[file] }
+    delete values['Exit After task']
     if (file === dailyFile) {
       for (const [name, nativeName] of Object.entries(dailyFields)) {
         if (key[name] != null) values[nativeName] = key[name]
@@ -80,7 +84,7 @@ export function usePlanKey(panel: PluginPanelContext, saves: PanelSaves) {
   function submit(day: string) {
     const clearPatch = () => { delete patches[day] }
     return saves.submitConfig('plan:' + day, () => [{
-      group: day, field: 'Key',
+      group: slotField(day), field: 'key',
       // The host transports JSON objects for config groups. The published SDK still types values as scalars.
       value: read(day) as unknown as PluginPanelValue,
     }], clearPatch, clearPatch)

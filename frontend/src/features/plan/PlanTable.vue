@@ -39,7 +39,7 @@
         @change="(value: number | null) => saveStageIndex(record.day, value)"
       />
       <a-popover
-        v-else-if="column.key === 'AdditionalTasks'"
+        v-else-if="column.key === 'additional_tasks'"
         trigger="click"
         placement="bottomRight"
         :get-popup-container="resolvePluginPopupContainer"
@@ -47,10 +47,10 @@
         <template #content>
           <div class="additional-task-editor">
             <a-checkbox-group
-              :value="key(record.day).AdditionalTasks ?? []"
+              :value="key(record.day).additional_tasks ?? []"
               :disabled="disabled"
               class="additional-task-options"
-              @change="(tasks: unknown) => save(record.day, 'AdditionalTasks', tasks)"
+              @change="(tasks: unknown) => save(record.day, 'additional_tasks', tasks)"
             >
               <a-checkbox
                 v-for="task in additionalTaskOptions"
@@ -65,7 +65,7 @@
                 size="small"
                 class="inherit-option"
                 :disabled="disabled"
-                @click="save(record.day, 'AdditionalTasks', null)"
+                @click="save(record.day, 'additional_tasks', null)"
                 >{{ t('core.plan.oknte.inheritShort') }}</a-button
               >
             </div>
@@ -75,7 +75,7 @@
           type="text"
           :disabled="disabled"
           class="plan-field additional-task-trigger"
-          :class="{ 'inherit-option': key(record.day).AdditionalTasks == null }"
+          :class="{ 'inherit-option': key(record.day).additional_tasks == null }"
         >
           <span class="additional-task-summary">{{ additionalTaskSummary(record.day) }}</span>
           <DownOutlined />
@@ -88,7 +88,7 @@
         :options="options(column.key)"
         :disabled="disabled"
         :bordered="false"
-        :allow-clear="column.key !== 'MaterialSelection'"
+        :allow-clear="column.key !== 'material_selection'"
         :placeholder="t('core.plan.oknte.inheritShort')"
         class="plan-field"
         :class="{ 'plan-field--inherited': value(record.day, column.key) === '__inherit' }"
@@ -128,15 +128,15 @@ const additionalTaskOptions = computed(() => additionalTasks.map(([value, summar
 const columns = computed(() =>
   [
     { title: t('core.plan.oknte.date'), key: 'day', width: 64 },
-    { title: t('core.plan.okww.farm'), key: 'WhichToFarm', width: 136 },
+    { title: t('core.plan.okww.farm'), key: 'which_to_farm', width: 136 },
     { title: t('core.plan.okww.number'), key: 'number', width: 104 },
-    { title: t('core.plan.okww.material'), key: 'MaterialSelection', width: 136 },
+    { title: t('core.plan.okww.material'), key: 'material_selection', width: 136 },
     {
       title: t('core.plan.okww.nightmare'),
-      key: 'FarmNightmareNestForDailyEcho',
+      key: 'farm_nightmare_nest_for_daily_echo',
       width: 144,
     },
-    { title: t('core.plan.okww.additional'), key: 'AdditionalTasks', width: 260 },
+    { title: t('core.plan.okww.additional'), key: 'additional_tasks', width: 260 },
     { title: t('core.plan.oknte.detail'), key: 'detail', width: 100 },
   ].map(column => ({ ...column, align: 'center' as const }))
 )
@@ -144,36 +144,36 @@ const label = (day: string) => dayLabel(day, t)
 const key = props.editor.read
 function value(day: string, field: string) {
   const result = key(day)[field]
-  if (field === 'FarmNightmareNestForDailyEcho') {
+  if (field === 'farm_nightmare_nest_for_daily_echo') {
     return result == null ? '__inherit' : String(result)
   }
   return result ?? undefined
 }
 const farmTargets = {
-  'Tacet Suppression': { field: 'WhichTacetSuppressionToFarm', fallback: 1 },
-  'Forgery Challenge': { field: 'WhichForgeryChallengeToFarm', fallback: 1 },
-  'Simulation Challenge': { field: 'MaterialSelection', fallback: 'Shell Credit' },
+  'Tacet Suppression': { field: 'which_tacet_suppression_to_farm', fallback: 1 },
+  'Forgery Challenge': { field: 'which_forgery_challenge_to_farm', fallback: 1 },
+  'Simulation Challenge': { field: 'material_selection', fallback: 'Shell Credit' },
 }
 function farmTarget(mode: unknown) {
   return typeof mode === 'string' ? farmTargets[mode as keyof typeof farmTargets] : undefined
 }
 function incompleteFarmTarget(day: string) {
   const fields = key(day)
-  const target = farmTarget(fields.WhichToFarm)
+  const target = farmTarget(fields.which_to_farm)
   if (target) return fields[target.field] == null
   return (
-    fields.WhichToFarm == null &&
+    fields.which_to_farm == null &&
     Object.values(farmTargets).some(({ field }) => fields[field] != null)
   )
 }
 function numberField(day: string) {
-  const field = farmTarget(value(day, 'WhichToFarm'))?.field
-  return field && field !== 'MaterialSelection' ? field : ''
+  const field = farmTarget(value(day, 'which_to_farm'))?.field
+  return field && field !== 'material_selection' ? field : ''
 }
 function notApplicable(day: string, field: string) {
   return field === 'number'
     ? !numberField(day)
-    : field === 'MaterialSelection' && value(day, 'WhichToFarm') !== 'Simulation Challenge'
+    : field === 'material_selection' && value(day, 'which_to_farm') !== 'Simulation Challenge'
 }
 function number(day: string) {
   return key(day)[numberField(day)] ?? undefined
@@ -183,7 +183,7 @@ function saveStageIndex(day: string, value: number | null) {
     return save(day, numberField(day), value)
 }
 function additionalTaskSummary(day: string) {
-  const tasks = key(day).AdditionalTasks as string[] | null
+  const tasks = key(day).additional_tasks as string[] | null
   if (tasks == null) return t('core.plan.oknte.inheritShort')
   if (!tasks.length) return t('core.plan.oknte.off')
   return additionalTaskOptions.value
@@ -192,9 +192,9 @@ function additionalTaskSummary(day: string) {
     .join('、')
 }
 function options(field: string) {
-  return field === 'WhichToFarm'
+  return field === 'which_to_farm'
     ? Object.keys(farmTargets).map(option)
-    : field === 'MaterialSelection'
+    : field === 'material_selection'
       ? ['Resonator EXP', 'Weapon EXP', 'Shell Credit'].map(option)
       : [
           { label: t('core.plan.oknte.inheritShort'), value: '__inherit' },
@@ -205,11 +205,11 @@ function options(field: string) {
 function save(day: string, field: string, input: unknown) {
   if (!field || disabled.value) return
   const changes: Values = {
-    [field]: field === 'FarmNightmareNestForDailyEcho'
+    [field]: field === 'farm_nightmare_nest_for_daily_echo'
       ? input == null || input === '__inherit' ? null : input === 'true'
       : input ?? null,
   }
-  if (field === 'WhichToFarm') {
+  if (field === 'which_to_farm') {
     const target = farmTarget(input)
     if (target) changes[target.field] = key(day)[target.field] ?? target.fallback
     else for (const item of Object.values(farmTargets)) changes[item.field] = null

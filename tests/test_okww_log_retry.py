@@ -23,9 +23,9 @@ async def test_client_update_retries_once_without_claiming_task_success(
 ):
     uid = uuid.uuid4()
     _root, script, user = await create_runtime_tree(user_id=str(uid))
-    config = OkwwConfig(Info={"RootPath": tmp_path}, Run={"RunTimesLimit": 1})
+    config = OkwwConfig(info={"root_path": tmp_path}, run={"run_times_limit": 1})
     await config.activate()
-    account = OkwwUserConfig(Info={"Base": "native"}, Notify={"PushLogMode": "关闭"})
+    account = OkwwUserConfig(info={"mode": "native"}, Notify={"PushLogMode": "关闭"})
     await account.activate()
     expander = OkwwExpander(script, config)
     expander.snapshot = NativeSnapshot(tmp_path)

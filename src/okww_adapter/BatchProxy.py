@@ -32,8 +32,8 @@ _BATCH_FAILURE_LOG = "MultiAccountConfigTask:info_set 状态 执行失败"
 
 
 def batch_run_arguments(config) -> list[str]:
-    if config.Task.IfCustomArguments:
-        arguments = build_custom_arguments(config.Task.CustomArguments)
+    if config.task.if_custom_arguments:
+        arguments = build_custom_arguments(config.task.custom_arguments)
         if not selects_native_batch(arguments):
             raise ValueError(
                 "使用 ok-ww 切号时，请关闭自定义启动参数，"
@@ -110,7 +110,7 @@ class BatchProxyTask(AutoProxyTask):
 
         config = self.cur_user_config
         root = (
-            self.script_config.Info.RootPath / "data/apps/ok-ww/working/configs"
+            self.script_config.info.root_path / "data/apps/ok-ww/working/configs"
             if config.info.mode == "native"
             else _okww_mas_config_dir(
                 self.script_info.script_id, str(self.cur_user_uid), config.info.mode
@@ -161,9 +161,9 @@ class BatchProxyTask(AutoProxyTask):
         today = datetime.now(tz=_utils_constants.UTC4)
         for user in self.participants:
             config = self._participant_config(user.user_id)
-            if config.Data.LastProxyDate.date() != today.date():
-                config.Data.LastProxyDate = today
-                config.Data.ProxyTimes = 0
+            if config.data.last_proxy_date.date() != today.date():
+                config.data.last_proxy_date = today
+                config.data.proxy_times = 0
                 await config.commit()
         self.task_name = "MultiAccountConfigTask"
         self.okww_args = self._build_run_arguments()

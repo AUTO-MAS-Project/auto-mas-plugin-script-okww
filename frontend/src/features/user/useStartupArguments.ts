@@ -17,8 +17,8 @@ export function useStartupArguments(
     return saves.submitConfig(key, async () => {
       if (snapshot.custom) await validate(snapshot)
       return [
-        { group: 'Task', field: 'IfCustomArguments', value: snapshot.custom },
-        { group: 'Task', field: 'CustomArguments', value: snapshot.arguments },
+        { group: 'task', field: 'if_custom_arguments', value: snapshot.custom },
+        { group: 'task', field: 'custom_arguments', value: snapshot.arguments },
       ]
     }, () => {
       if (drafts.startup === snapshot) delete drafts.startup
@@ -28,8 +28,8 @@ export function useStartupArguments(
   function stageArguments(value: string) {
     if (
       !saves.isPending(key)
-      && panel.values.value.Task?.IfCustomArguments === true
-      && String(panel.values.value.Task?.CustomArguments ?? '') === value
+      && panel.values.value.task?.if_custom_arguments === true
+      && String(panel.values.value.task?.custom_arguments ?? '') === value
     ) {
       delete drafts.startup
     } else {

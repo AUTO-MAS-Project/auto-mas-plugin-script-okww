@@ -180,7 +180,7 @@ async def test_panel_actions(editor, base, tmp_path):
     app.parent.mkdir(parents=True)
     app.write_text("{}", encoding="utf-8")
     scripts = Config.ScriptConfig
-    uid = scripts.add(OkwwConfig, payload={"Info": {"RootPath": str(tmp_path)}})
+    uid = scripts.add(OkwwConfig, payload={"info": {"root_path": str(tmp_path)}})
     await scripts.commit()
     script = scripts[uid]
     user_id = script.users.add(OkwwUserConfig, payload={"Info": {"Base": base}})
@@ -295,8 +295,8 @@ async def test_editor_user_ownership_and_plans(editor):
 async def test_current_slot_at_beijing_reset(editor, monkeypatch, mode):
     client, _, _, _, plan = editor
     root, headers = editor_request(editor, "plan")
-    plan.Info.Mode = mode
-    plan.Info.RotateDays = 5
+    plan.info.mode = mode
+    plan.info.rotate_days = 5
     await plan.commit()
 
     class Clock:
@@ -370,33 +370,35 @@ async def test_host_plan_write_round_trips_shortcuts_and_overrides(editor):
     client, _, _, _, plan = editor
     _, headers = editor_request(editor, "plan")
     key = {
-        "WhichToFarm": None,
-        "AdditionalTasks": [],
-        "FarmNightmareNestForDailyEcho": False,
-        "Configs": {"Monthly Card Config.json": {"Monthly Card Time": 18}},
+        "which_to_farm": None,
+        "additional_tasks": [],
+        "farm_nightmare_nest_for_daily_echo": False,
+        "configs": {"Monthly Card Config.json": {"Monthly Card Time": 18}},
     }
 
     async def save_and_read():
         response = await client.post(
             "/api/plan/update",
             headers=headers,
-            json={"planId": str(plan.uid), "data": {"Monday": {"Key": key}}},
+            json={"planId": str(plan.uid), "data": {"monday": {"key": key}}},
         )
         assert response.json()["code"] == 200
         response = await client.post("/api/plan/get", json={"planId": str(plan.uid)})
-        return response.json()["data"][str(plan.uid)]["Monday"]["Key"]
+        return response.json()["data"][str(plan.uid)]["monday"]["key"]
 
     saved = await save_and_read()
-    assert saved["AdditionalTasks"] == []
-    assert saved["FarmNightmareNestForDailyEcho"] is False
-    assert saved["WhichToFarm"] is None
-    assert saved["Configs"] == key["Configs"]
+    assert saved["additional_tasks"] == []
+    assert saved["farm_nightmare_nest_for_daily_echo"] is False
+    assert saved["which_to_farm"] is None
+    assert saved["configs"] == key["configs"]
 
-    key.update(AdditionalTasks=None, FarmNightmareNestForDailyEcho=None, Configs={})
+    key.update(
+        additional_tasks=None, farm_nightmare_nest_for_daily_echo=None, configs={}
+    )
     saved = await save_and_read()
-    assert saved["AdditionalTasks"] is None
-    assert saved["FarmNightmareNestForDailyEcho"] is None
-    assert saved["Configs"] == {}
+    assert saved["additional_tasks"] is None
+    assert saved["farm_nightmare_nest_for_daily_echo"] is None
+    assert saved["configs"] == {}
 
 
 @pytest.mark.asyncio
@@ -410,8 +412,8 @@ async def test_startup_argument_preview_uses_installed_task_and_preserves_quotin
     script_id = scripts.add(
         OkwwConfig,
         payload={
-            "Info": {"RootPath": str(tmp_path)},
-            "Game": {"AccountSwitchMethod": "MAS"},
+            "info": {"root_path": str(tmp_path)},
+            "game_options": {"account_switch_method": "MAS"},
         },
     )
     await scripts.commit()
@@ -444,7 +446,7 @@ async def test_startup_argument_preview_uses_installed_task_and_preserves_quotin
 
         for mode in ("OKWW_SINGLE", "OKWW"):
             script = scripts[script_id]
-            script.Game.AccountSwitchMethod = mode
+            script.game_options.account_switch_method = mode
             await script.commit()
             native = await preview()
             assert native["code"] == 200

@@ -42,7 +42,7 @@ const overlayEnabled = computed(() => {
 })
 const forcedExit = computed(() => {
   void panel.configRevision.value
-  return tab.value === 'daily' && panel.values.value.Task?.IfCustomArguments !== true
+  return tab.value === 'daily' && panel.values.value.task?.if_custom_arguments !== true
 })
 const echoFieldOrder = [
   'Teleport to Boss', 'Boss Level', 'Which Weekly Boss to Teleport', 'Which Boss Challenge to Teleport',
@@ -54,17 +54,17 @@ function echoPosition(name: string) {
 }
 const active = computed(() => tab.value === 'arguments' ? undefined : panels[tab.value])
 const fields = computed(() => (active.value?.fields ?? [])
-  .filter(field => tab.value !== 'echo' || field.name !== 'Exit After Task')
+  .filter(field => tab.value !== 'echo' || field.name !== 'Exit After task')
   .sort((a, b) => tab.value === 'echo' ? echoPosition(a.name) - echoPosition(b.name) : 0)
-  .map(field => forcedExit.value && field.name === 'Exit After Task' ? { ...field, disabled: true } : field))
+  .map(field => forcedExit.value && field.name === 'Exit After task' ? { ...field, disabled: true } : field))
 const values = computed(() => ({
   ...active.value?.values,
   ...(tab.value !== 'arguments' && drafts[tab.value]),
-  ...(forcedExit.value && { 'Exit After Task': true }),
+  ...(forcedExit.value && { 'Exit After task': true }),
 }))
 const hints = computed((): Record<string, string> => {
   if (tab.value === 'daily') return {
-    'Exit After Task': t(forcedExit.value ? 'core.edit.okwwForcedExitHint' : 'core.edit.okwwDailyExitHint'),
+    'Exit After task': t(forcedExit.value ? 'core.edit.okwwForcedExitHint' : 'core.edit.okwwDailyExitHint'),
   }
   if (tab.value === 'monthly') return {
     'Check Monthly Card': t('core.edit.okwwMonthlyCheckHint'),
@@ -86,7 +86,7 @@ function change(name: string, value: unknown) {
   const kind = tab.value
   if (kind === 'arguments' || disabled.value || !fields.value.some(field => field.name === name && !field.disabled)) return
   void saveTask(kind, name, value, () =>
-    kind === 'daily' && name === 'Exit After Task' && panel.values.value.Task?.IfCustomArguments !== true)
+    kind === 'daily' && name === 'Exit After task' && panel.values.value.task?.if_custom_arguments !== true)
 }
 </script>
 
@@ -144,7 +144,7 @@ function change(name: string, value: unknown) {
               <a-spin :spinning="loading && !active" :delay="200">
                 <a-typography-paragraph v-if="!overlayEnabled" type="secondary">{{ t('core.edit.okwwEchoOverlayOff') }}</a-typography-paragraph>
                 <NativeConfigForm v-if="active" :key="tab" :drafts="saves.draftsFor(tab)" :panel="panel" :fields="fields" :labels="active.labels"
-                  :hints="hints" :forced-fields="forcedExit ? ['Exit After Task'] : []"
+                  :hints="hints" :forced-fields="forcedExit ? ['Exit After task'] : []"
                   :values="values" :disabled="disabled || Boolean(loadError)" @change="change" />
               </a-spin>
             </template>

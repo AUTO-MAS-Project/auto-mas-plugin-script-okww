@@ -151,6 +151,19 @@ _OVERLAY_TASK_KEYS = (
 )
 """覆写常规配置覆盖层字段（MAS 账号配置 Task 段，运行时覆盖进 DailyTask.json）"""
 
+_TASK_ATTRS = {
+    "NativeConfigs": "native_configs",
+    "DailyConfig": "daily_config",
+    "FarmEchoConfig": "farm_echo_config",
+    "IfCustomArguments": "if_custom_arguments",
+    "CustomArguments": "custom_arguments",
+    "WhichToFarm": "which_to_farm",
+    "WhichTacetSuppressionToFarm": "which_tacet_suppression_to_farm",
+    "WhichForgeryChallengeToFarm": "which_forgery_challenge_to_farm",
+    "MaterialSelection": "material_selection",
+    "FarmNightmareNestForDailyEcho": "farm_nightmare_nest_for_daily_echo",
+    "AdditionalTasks": "additional_tasks",
+}
 _OVERLAY_KEY_GROUPS = {"Info": _OVERLAY_INFO_KEYS, "Task": _OVERLAY_TASK_KEYS}
 """侧车字段的配置段归属（两组键名无交集，侧车内平铺存储）"""
 
@@ -174,7 +187,7 @@ def read_overlay_values(config) -> dict:
             value = (
                 getattr(config.info, _INFO_FIELDS[key])
                 if group == "Info"
-                else getattr(getattr(config, group), key)
+                else getattr(config.task, _TASK_ATTRS[key])
             )
             if value is not None:
                 values[key] = value

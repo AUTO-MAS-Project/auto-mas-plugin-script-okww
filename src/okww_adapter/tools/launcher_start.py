@@ -18,7 +18,7 @@
 
 """OK-WW（鸣潮）通过官方启动器更新、拉起游戏。
 
-本模块是「启动器启动」方式（``Game.Type = Launcher``）的实现：由 MAS 拉起官方
+本模块是「启动器启动」方式（``Game.type = Launcher``）的实现：由 MAS 拉起官方
 启动器（launcher.exe）并点「进入游戏」。另一种「直接启动」方式（``Client``，默认）
 由 AutoProxy 的 _launch_game_direct 直接拉起客户端 exe；其前置更新复用本模块，
 仅更新模式在启动器确认可进入游戏时结束，不点击启动。
@@ -271,7 +271,7 @@ def find_game_pids(
     游戏；exe 不可读（多为提权进程）无法确认归属，跳过并警告，宁可不杀。
 
     代价是游戏装在启动器安装根目录之外时找不到——那种情况只能由用户手动指定
-    客户端路径（``Game.ClientPath``），本函数不猜。
+    客户端路径（``Game.client_path``），本函数不猜。
     """
 
     root_prefix = str(launcher_path.parent).casefold().rstrip("\\/") + "\\"

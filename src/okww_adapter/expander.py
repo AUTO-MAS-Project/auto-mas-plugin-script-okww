@@ -64,21 +64,21 @@ class OkwwExpander(UserExpander):
     def hold_snapshot(self):
         if not self._stop_unconfirmed:
             self._stop_unconfirmed = True
-            script_install.defer_installation_release(self.script_config.Info.RootPath)
+            script_install.defer_installation_release(self.script_config.info.root_path)
 
     def report_for(self, user):
         return self.reports.setdefault(user.uid, AccountReport())
 
     def daily_limit_skip_reason(self, entry) -> str | None:
         # 直接运行不中断；旧日期的计数不影响今天的准入。
-        limit = self.script_config.Run.ProxyTimesLimit
+        limit = self.script_config.run.proxy_times_limit
         if (
             self.task_info.mode == TaskMode.AUTO_PROXY
             and self.task_info.is_queue_task
             and limit != 0
-            and entry.Data.LastProxyDate.date()
+            and entry.data.last_proxy_date.date()
             == datetime.now(tz=constants.UTC4).date()
-            and entry.Data.ProxyTimes >= limit
+            and entry.data.proxy_times >= limit
         ):
             return "今日代理次数已达上限, 跳过该账号"
         return None
@@ -89,9 +89,9 @@ class OkwwExpander(UserExpander):
         )
 
     async def prepare(self):
-        root = self.script_config.Info.RootPath
+        root = self.script_config.info.root_path
         if self._manual_update:
-            if not self.script_config.Game.Enabled:
+            if not self.script_config.game_options.enabled:
                 raise ValueError("请先在托管配置中启用游戏配置")
             if root is not None:
                 self._access.enter_context(installation_access(root))
@@ -123,7 +123,10 @@ class OkwwExpander(UserExpander):
             from .ScriptConfig import ScriptViewTask
 
             return ScriptViewTask(self, user, config, device=device)
-        if self.script_config.Game.AccountSwitchMethod in {"OKWW", "OKWW_SINGLE"}:
+        if self.script_config.game_options.account_switch_method in {
+            "OKWW",
+            "OKWW_SINGLE",
+        }:
             from .BatchProxy import BatchProxyTask
 
             return BatchProxyTask(
@@ -169,7 +172,7 @@ class OkwwExpander(UserExpander):
 
     async def _run_proxy(self, worker):
         # 批量账号预检发生在订阅之前，普通和批量都在设备解析完成后判定。
-        if self.script_config.Game.Enabled and worker.device is None:
+        if self.script_config.game_options.enabled and worker.device is None:
             for user in getattr(worker, "participants", [worker.user_info]):
                 await self.record_user_state(
                     user,
@@ -238,7 +241,7 @@ class OkwwExpander(UserExpander):
     async def dispatch_users(self, users):
         if (
             self.task_info.mode != TaskMode.AUTO_PROXY
-            or self.script_config.Game.AccountSwitchMethod != "OKWW"
+            or self.script_config.game_options.account_switch_method != "OKWW"
         ):
             await super().dispatch_users(users)
             return
@@ -370,7 +373,7 @@ class OkwwExpander(UserExpander):
                         first.device = device
                         first.game_manager = (
                             ClientProcess(device=device)
-                            if self.script_config.Game.Enabled
+                            if self.script_config.game_options.enabled
                             else None
                         )
                     except Exception as error:
