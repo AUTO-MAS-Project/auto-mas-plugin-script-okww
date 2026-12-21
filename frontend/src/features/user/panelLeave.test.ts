@@ -19,7 +19,7 @@ function setup(t: TestContext) {
   t.after(() => scope.stop())
   const saves = scope.run(() => usePanelSaves({
     locked, busy, notify,
-    values: ref({ Info: { Name: 'old' } }),
+    values: ref({ info: { name: 'old' } }),
     configRevision: ref(0),
     t: (key: string) => key,
     registerBeforeLeave(fn: PluginPanelLeaveGuard) {
@@ -78,12 +78,12 @@ test('unsubmitted startup arguments survive lock and cancellation until confirme
 })
 
 test('A -> B -> A supersedes B while its startup argument validation is pending', async t => {
-  const task: PluginPanelFields = { IfCustomArguments: true, CustomArguments: 'A' }
+  const task: PluginPanelFields = { if_custom_arguments: true, custom_arguments: 'A' }
   const panel = {
     locked: ref(false),
     busy: ref(false),
     configRevision: ref(0),
-    values: ref({ Task: task }),
+    values: ref({ task: task }),
     saveConfig: t.mock.fn(async (changes: PluginPanelChange[]) => {
       for (const { field, value } of changes) task[field] = value
       return { ok: true }
@@ -108,11 +108,11 @@ test('A -> B -> A supersedes B while its startup argument validation is pending'
   validation.resolve()
   await Promise.all([first, second])
 
-  assert.equal(task.CustomArguments, 'A')
+  assert.equal(task.custom_arguments, 'A')
   assert.equal(panel.saveConfig.mock.callCount(), 1)
   assert.deepEqual(drafts, {})
   assert.equal(saves.failures.value.size, 0)
-  assert.equal(usePanelSaves(host).value('Task', 'CustomArguments'), 'A')
+  assert.equal(usePanelSaves(host).value('task', 'custom_arguments'), 'A')
 })
 
 test('a stale retry cannot overwrite a newer in-flight save', async t => {
@@ -143,16 +143,16 @@ test('busy blocks staged script input but permits a clean leave', async t => {
   const { busy, saves, leave, confirm } = setup(t)
   busy.value = true
   assert.equal(await leave(), true)
-  saves.stage('Info', 'Name', 'temporary')
-  saves.stage('Info', 'Name', 'old')
+  saves.stage('info', 'name', 'temporary')
+  saves.stage('info', 'name', 'old')
   assert.equal(await leave(), true)
-  saves.stage('Info', 'Name', 'new')
+  saves.stage('info', 'name', 'new')
   assert.equal(await leave(), false)
   assert.equal(confirm.mock.callCount(), 0)
-  assert.equal(saves.value('Info', 'Name'), 'new')
+  assert.equal(saves.value('info', 'name'), 'new')
   busy.value = false
   assert.equal(await leave(), true)
-  assert.equal(saves.value('Info', 'Name'), 'old')
+  assert.equal(saves.value('info', 'name'), 'old')
 })
 
 test('a lock arriving during confirmation prevents discard', async t => {

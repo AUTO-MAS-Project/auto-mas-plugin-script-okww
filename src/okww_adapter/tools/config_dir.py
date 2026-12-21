@@ -95,7 +95,7 @@ async def ensure_user_config_dir(
     ):
         return target_config_dir
 
-    script_root = script_config.Info.RootPath
+    script_root = script_config.info.root_path
     if script_root is None:
         raise ValueError("RootPath未配置，请检查路径设置")
     script_root = script_root.expanduser()
@@ -187,11 +187,11 @@ def _import_config(
 ) -> None:
     """覆盖前按账号归档；替换失败时按归档回滚。"""
     script_id = str(script.uid)
-    if script.Info.RootPath is None:
+    if script.info.root_path is None:
         raise ReportableError("请先设置 OK-WW 脚本路径")
     from .installation import original_access
 
-    root = script.Info.RootPath.resolve()
+    root = script.info.root_path.resolve()
     with original_access(root):
         source_config_dir = root / _OKWW_REL_CONFIG_DIR
         if (

@@ -42,7 +42,7 @@ async def test_missing_device_never_closes_game():
     await AutoProxyTask._confirm_stopped(worker)
     worker._kill_game_process.assert_not_awaited()
     expander = SimpleNamespace(
-        script_config=SimpleNamespace(Game=SimpleNamespace(Enabled=True)),
+        script_config=SimpleNamespace(game_options=SimpleNamespace(enabled=True)),
         record_user_state=AsyncMock(),
     )
     await OkwwExpander._run_proxy(expander, worker)

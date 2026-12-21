@@ -102,7 +102,7 @@ async def discover(_script: Annotated[OkwwConfig, Depends(script_panel)]):
 @router.get("/editor/user/{script_id}/{user_id}/plans")
 async def list_plans(_ctx: UserPanel):
     return [
-        {"value": str(uid), "label": plan.Info.Name}
+        {"value": str(uid), "label": plan.info.name}
         for uid, plan in Config.PlanConfig.items()
         if isinstance(plan, OkwwPlanConfig)
     ]

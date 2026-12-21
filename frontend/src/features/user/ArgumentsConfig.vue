@@ -18,11 +18,11 @@ const loading = ref(false)
 const disabled = computed(() => panel.locked.value || panel.busy.value)
 const custom = computed(() => {
   void panel.configRevision.value
-  return drafts.startup?.custom ?? panel.values.value.Task?.IfCustomArguments === true
+  return drafts.startup?.custom ?? panel.values.value.task?.if_custom_arguments === true
 })
 const argumentsText = computed(() => {
   void panel.configRevision.value
-  return drafts.startup?.arguments ?? String(panel.values.value.Task?.CustomArguments ?? '')
+  return drafts.startup?.arguments ?? String(panel.values.value.task?.custom_arguments ?? '')
 })
 watch(
   () => [custom.value, argumentsText.value, panel.configRevision.value] as const,

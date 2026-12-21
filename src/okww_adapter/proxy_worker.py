@@ -73,7 +73,7 @@ class OkwwProxyWorker(AutoProxyWorker):
 
     @property
     def run_timeout_seconds(self) -> float:
-        return self.script_config.Run.HardTimeLimit * 60
+        return self.script_config.run.hard_time_limit * 60
 
     async def run_user_scripts_before(self) -> None:
         """执行账号级任务前脚本；每账号一次，先于全部重试。"""

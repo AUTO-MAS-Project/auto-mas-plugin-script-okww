@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import datetime
 from pathlib import Path
 from typing import Annotated, Any, ClassVar, Literal
 from uuid import UUID
@@ -18,8 +19,6 @@ from auto_mas_core import (
 from auto_mas_core.host.config import (
     ConfigCollection,
     ConfigGroup,
-    ExportContext,
-    NodeState,
     UiVisibility,
     Virtual,
     collection,
@@ -28,6 +27,7 @@ from auto_mas_core.host.config import (
     ref,
     trigger,
     trigger_field,
+    tz,
     ui,
     ui_visibility,
     virtual_field,
@@ -40,19 +40,14 @@ from auto_mas_core.host.config_types import (
 )
 from auto_mas_core.host.models_config_queue import Webhook
 from auto_mas_core.host.models_config_shared import (
-    AccountRunFields,
-    AccountRunStatusFields,
     none_as,
     parse_legacy_bool,
 )
 from auto_mas_core.host.utils import constants as _utils_constants
 from pydantic import (
     Field,
-    SerializationInfo,
-    SerializerFunctionWrapHandler,
     ValidationInfo,
     field_validator,
-    model_serializer,
     model_validator,
 )
 
@@ -112,7 +107,7 @@ class OkwwUserConfig(UserEntry):
         script = self.parent.parent if self.parent is not None else None
         return (
             UiVisibility.SHOW
-            if script is not None and script.Game.Enabled
+            if script is not None and script.game_options.enabled
             else UiVisibility.HIDE
         )
 
@@ -130,21 +125,45 @@ class OkwwUserConfig(UserEntry):
 
         await import_native_config(self)
 
-    OKWW_TASK_BOOK: ClassVar = {1: "日常"}
+    okww_task_book: ClassVar = {1: "日常"}
 
-    class DataFields(AccountRunFields, AccountRunStatusFields):
-        LastTaskName: Literal[
-            "", "DailyTask", "CustomTask", "MultiAccountConfigTask"
+    class DataFields(ConfigGroup):
+        last_proxy_date: Annotated[
+            datetime,
+            tz(_utils_constants.UTC4),
+            ui(format="date"),
+            legacy(group="Data", name="LastProxyDate"),
+        ] = Field(
+            description="上次代理日期",
+            default_factory=lambda: datetime(2000, 1, 1, tzinfo=_utils_constants.UTC4),
+        )
+
+        last_proxy_status: Annotated[
+            Literal["未知", "成功", "失败", "维护中", "运行中"],
+            legacy(group="Data", name="LastProxyStatus"),
+        ] = Field(
+            description="上次代理状态（未知/成功/失败）", default_factory=lambda: "未知"
+        )
+
+        proxy_times: Annotated[
+            int, Field(ge=0, le=9999), legacy(group="Data", name="ProxyTimes")
+        ] = Field(description="代理次数", default_factory=lambda: 0)
+
+        last_task_name: Annotated[
+            Literal["", "DailyTask", "CustomTask", "MultiAccountConfigTask"],
+            legacy(group="Data", name="LastTaskName"),
         ] = Field(
             default="", description="上次运行的 ok-ww 任务名称；空值沿用历史任务序号"
         )
 
-        LastTaskIndex: Annotated[int, Field(ge=0, le=9999)] = Field(
+        last_task_index: Annotated[
+            int, Field(ge=0, le=9999), legacy(group="Data", name="LastTaskIndex")
+        ] = Field(
             description="上次运行的 ok-ww 任务序号（-t N）",
             default_factory=lambda: 0,
         )
 
-    Data: DataFields = Field(default_factory=DataFields)
+    data: DataFields = Field(default_factory=DataFields)
 
     @model_validator(mode="before")
     @classmethod
@@ -215,7 +234,7 @@ class OkwwUserConfig(UserEntry):
                 default="Fixed",
                 allow_values=("Fixed",),
                 entry_types=(OkwwPlanConfig,),
-                display_field="Info.Name",
+                display_field="info.name",
             ),
             legacy(group="Info", name="PlanMode"),
         ] = Field(default="Fixed", description="固定配置或 Okww 计划表")
@@ -269,45 +288,49 @@ class OkwwUserConfig(UserEntry):
     notify: NotifyFields = Field(default_factory=NotifyFields)
 
     class TaskFields(OkwwTaskFields):
-        NativeConfigs: dict[str, dict[str, Any]] = Field(
-            default_factory=dict, description="专项高级面板的原生配置"
-        )
+        native_configs: Annotated[
+            dict[str, dict[str, Any]], legacy(group="Task", name="NativeConfigs")
+        ] = Field(default_factory=dict, description="专项高级面板的原生配置")
 
-        DailyConfig: dict[str, Any] = Field(
-            default_factory=dict, description="日常任务原生配置面板"
-        )
+        daily_config: Annotated[
+            dict[str, Any], legacy(group="Task", name="DailyConfig")
+        ] = Field(default_factory=dict, description="日常任务原生配置面板")
 
-        FarmEchoConfig: dict[str, Any] = Field(
+        farm_echo_config: Annotated[
+            dict[str, Any], legacy(group="Task", name="FarmEchoConfig")
+        ] = Field(
             default_factory=dict, description="4C 声骸原生配置覆写，空值继承来源配置"
         )
 
-        IfCustomArguments: bool = Field(
-            default_factory=lambda: False, description="启用自定义启动参数"
-        )
-        CustomArguments: str = Field(
+        if_custom_arguments: Annotated[
+            bool, legacy(group="Task", name="IfCustomArguments")
+        ] = Field(default_factory=lambda: False, description="启用自定义启动参数")
+        custom_arguments: Annotated[
+            str, legacy(group="Task", name="CustomArguments")
+        ] = Field(
             default_factory=lambda: "-t DailyTask",
             description="自定义启动参数，开启后原样传递给 ok-ww",
         )
 
-    Task: TaskFields = Field(default_factory=TaskFields)
+    task: TaskFields = Field(default_factory=TaskFields)
     custom_webhooks: Annotated[
         ConfigCollection[Webhook], legacy(group="", name="Notify_CustomWebhooks")
     ] = collection(Webhook)
 
     def getTags(self) -> list[dict[str, str]]:
         tags = []
-        last_status = self.Data.LastProxyStatus
+        last_status = self.data.last_proxy_status
         tags.append(
             {
                 "text": f"上次：{_tag_last_status(last_status)}",
                 "color": "red" if last_status == "失败" else "green",
             }
         )
-        last_task_index = int(self.Data.LastTaskIndex or 0)
+        last_task_index = int(self.data.last_task_index or 0)
         task_label = self.OKWW_TASK_BOOK.get(last_task_index, "未知")
-        if self.Data.LastTaskName == "MultiAccountConfigTask":
+        if self.data.last_task_name == "MultiAccountConfigTask":
             task_label = "原生多账号配置"
-        elif self.Data.LastTaskName == "CustomTask":
+        elif self.data.last_task_name == "CustomTask":
             task_label = "自定义任务"
         tags.append({"text": f"任务：{task_label}", "color": "orange"})
         tags.append(_tag_remained_days(self))
@@ -333,8 +356,8 @@ class OkwwUserConfig(UserEntry):
             return ""
         if self.info.mode == "native":
             return (
-                str(script.Info.RootPath / "data/apps/ok-ww/working/configs")
-                if script.Info.RootPath
+                str(script.info.root_path / "data/apps/ok-ww/working/configs")
+                if script.info.root_path
                 else ""
             )
         owner = self.uid if self.info.mode == "independent" else "Default"
@@ -348,7 +371,7 @@ class OkwwConfig(ScriptEntry):
         ClientBinding,
         ui(
             visibility=lambda entry: (
-                UiVisibility.SHOW if entry.Game.Enabled else UiVisibility.HIDE
+                UiVisibility.SHOW if entry.game_options.enabled else UiVisibility.HIDE
             )
         ),
     ] = Field(default_factory=ClientBinding)
@@ -376,7 +399,7 @@ class OkwwConfig(ScriptEntry):
 
     @ui_visibility("action.import_native")
     def _import_native_visibility(self) -> UiVisibility:
-        return UiVisibility.SHOW if self.Info.RootPath else UiVisibility.HIDE
+        return UiVisibility.SHOW if self.info.root_path else UiVisibility.HIDE
 
     @trigger_field("action.import_native", finish_on_cancel=True)
     async def import_native(self) -> None:
@@ -385,8 +408,9 @@ class OkwwConfig(ScriptEntry):
         await import_native_config(self)
 
     class GameFields(ConfigGroup):
-        AccountSwitchMethod: Annotated[
+        account_switch_method: Annotated[
             Literal["NONE", "MAS", "OKWW_SINGLE", "OKWW"],
+            legacy(group="Game", name="AccountSwitchMethod"),
             legacy(
                 group="Game",
                 name="AccountSwitch",
@@ -397,56 +421,69 @@ class OkwwConfig(ScriptEntry):
             description="账号切换方式：NONE 不切换；MAS 切换（推荐）；OKWW_SINGLE 由脚本逐账号切换、分别运行和重试；OKWW 批量切换并补跑未完成账号",
         )
 
-        Arguments: CliArgumentString = Field(
+        arguments: Annotated[
+            CliArgumentString, legacy(group="Game", name="Arguments")
+        ] = Field(
             default_factory=lambda: "",
             description="鸣潮启动参数（直启默认补充 -krqlv=hd，可用 -krqlv=sd 或 -krqlv=uhd 覆盖，需已安装对应资源）",
         )
 
-        ClientPath: FilePath = Field(
-            default_factory=lambda: None,
-            description="直启模式下手动指定的客户端程序路径（留空则由启动器路径自动定位）",
+        client_path: Annotated[FilePath, legacy(group="Game", name="ClientPath")] = (
+            Field(
+                default_factory=lambda: None,
+                description="直启模式下手动指定的客户端程序路径（留空则由启动器路径自动定位）",
+            )
         )
 
-        Enabled: bool = Field(
+        enabled: Annotated[bool, legacy(group="Game", name="Enabled")] = Field(
             default_factory=lambda: False, description="是否由 MAS 管理游戏进程"
         )
 
-        IfAutoUpdate: bool = Field(
-            default_factory=lambda: True,
-            description="任务前是否由 MAS 检查并接管更新游戏",
+        if_auto_update: Annotated[bool, legacy(group="Game", name="IfAutoUpdate")] = (
+            Field(
+                default_factory=lambda: True,
+                description="任务前是否由 MAS 检查并接管更新游戏",
+            )
         )
 
-        Path: FilePath = Field(
+        path: Annotated[FilePath, legacy(group="Game", name="Path")] = Field(
             default_factory=lambda: None,
             description="鸣潮官方启动器路径（两种启动方式均由它定位游戏安装目录）",
         )
 
-        Type: Literal["Client", "Launcher"] = Field(
+        type: Annotated[
+            Literal["Client", "Launcher"], legacy(group="Game", name="Type")
+        ] = Field(
             default_factory=lambda: "Client",
             description="游戏启动方式：Client=直启客户端（资源档位默认 HD，可通过启动参数覆盖），Launcher=经官方启动器 默认值必须排首位：值非法时 correct() 回落到 options[0]",
         )
 
-        UpdateFullSyncLimit: Annotated[int, Field(ge=1, le=9999), none_as(1)] = Field(
+        update_full_sync_limit: Annotated[
+            int,
+            Field(ge=1, le=9999),
+            none_as(1),
+            legacy(group="Game", name="UpdateFullSyncLimit"),
+        ] = Field(
             default_factory=lambda: 30,
             description="整文件同步体积上限（GB），超过则中止并提示手动处理",
         )
 
-        WaitTime: Annotated[int, Field(ge=0, le=9999), none_as(0)] = Field(
-            default_factory=lambda: 60, description="等待游戏启动时间"
-        )
+        wait_time: Annotated[
+            int, Field(ge=0, le=9999), none_as(0), legacy(group="Game", name="WaitTime")
+        ] = Field(default_factory=lambda: 60, description="等待游戏启动时间")
 
-    Game: GameFields = Field(default_factory=GameFields)
+    game_options: GameFields = Field(default_factory=GameFields)
 
-    class InfoFields(ConfigGroup):
-        Name: str = Field(
+    class InfoFields(ScriptEntry.Info):
+        name: Annotated[str, legacy(group="Info", name="Name")] = Field(
             default_factory=lambda: "新 OK-WW 托管", description="托管名称"
         )
 
-        RootPath: FolderPath = Field(
+        root_path: Annotated[FolderPath, legacy(group="Info", name="RootPath")] = Field(
             default_factory=lambda: None, description="OK-WW 脚本根目录"
         )
 
-        @field_validator("RootPath", mode="before")
+        @field_validator("root_path", mode="before")
         @classmethod
         def validate_root_path(
             cls, path: str | Path | None, info: ValidationInfo
@@ -457,33 +494,47 @@ class OkwwConfig(ScriptEntry):
                 validate_root(Path(path))
             return path
 
-    Info: InfoFields = Field(default_factory=InfoFields)
+    info: InfoFields = Field(default_factory=InfoFields)
 
     class RunFields(ConfigGroup):
-        HardTimeLimit: Annotated[int, Field(ge=1, le=9999), none_as(1)] = Field(
+        hard_time_limit: Annotated[
+            int,
+            Field(ge=1, le=9999),
+            none_as(1),
+            legacy(group="Run", name="HardTimeLimit"),
+        ] = Field(
             default_factory=lambda: 120,
             description="单账号运行总时限（分钟），包含等待和全部重试",
         )
 
-        ProxyTimesLimit: Annotated[int, Field(ge=0, le=9999), none_as(0)] = Field(
-            default_factory=lambda: 0, description="每日代理次数上限"
-        )
+        proxy_times_limit: Annotated[
+            int,
+            Field(ge=0, le=9999),
+            none_as(0),
+            legacy(group="Run", name="ProxyTimesLimit"),
+        ] = Field(default_factory=lambda: 0, description="每日代理次数上限")
 
-        RunTimeLimit: Annotated[int, Field(ge=1, le=9999), none_as(1)] = Field(
-            default_factory=lambda: 60, description="单次运行超时时间"
-        )
+        run_time_limit: Annotated[
+            int,
+            Field(ge=1, le=9999),
+            none_as(1),
+            legacy(group="Run", name="RunTimeLimit"),
+        ] = Field(default_factory=lambda: 60, description="单次运行超时时间")
 
-        RunTimesLimit: Annotated[int, Field(ge=1, le=9999), none_as(1)] = Field(
-            default_factory=lambda: 3, description="单次任务重试次数"
-        )
+        run_times_limit: Annotated[
+            int,
+            Field(ge=1, le=9999),
+            none_as(1),
+            legacy(group="Run", name="RunTimesLimit"),
+        ] = Field(default_factory=lambda: 3, description="单次任务重试次数")
 
-        failure_replay_enabled: Annotated[bool, ui(span=8)] = Field(
-            default=False, description="OBS 失败回放"
-        )
+        failure_replay_enabled: Annotated[
+            bool, ui(span=8), legacy(group="Run", name="failure_replay_enabled")
+        ] = Field(default=False, description="OBS 失败回放")
 
-    Run: RunFields = Field(default_factory=RunFields)
+    run: RunFields = Field(default_factory=RunFields)
 
-    @ui_visibility("Run.failure_replay_enabled")
+    @ui_visibility("run.failure_replay_enabled")
     def _failure_replay_visibility(self) -> UiVisibility:
         return (
             UiVisibility.SHOW
@@ -493,35 +544,22 @@ class OkwwConfig(ScriptEntry):
 
     users: ConfigCollection[OkwwUserConfig] = collection(OkwwUserConfig)
 
-    class Metadata(ScriptEntry.Info):
-        name: Virtual[str] = None
-
-    info: Metadata = Field(default_factory=Metadata)
-
-    @virtual_field("info.name")
-    def plugin_name(self):
-        return self.Info.Name
-
-    @property
-    def UserData(self):
-        return self.users
-
     @virtual_field("ui.hints")
     def _get_ui_hints(self):
         hints = super()._get_ui_hints()
         # 游戏路径由绑定目标维护。旧路径和旧下载器的体积限制仍随存档往返。
-        hints["Game"] = [
+        hints["game_options"] = [
             hint
-            for hint in hints["Game"]
-            if hint["field"] not in {"Path", "ClientPath", "UpdateFullSyncLimit"}
+            for hint in hints["game_options"]
+            if hint["field"] not in {"path", "client_path", "update_full_sync_limit"}
         ]
-        hints["Run"] = [
-            hint for hint in hints["Run"] if hint["field"] != "ExecutionSession"
+        hints["run"] = [
+            hint for hint in hints["run"] if hint["field"] != "ExecutionSession"
         ]
-        for hint in hints["Game"]:
-            if not self.Game.Enabled and hint["field"] not in {
-                "Enabled",
-                "AccountSwitchMethod",
+        for hint in hints["game_options"]:
+            if not self.game_options.enabled and hint["field"] not in {
+                "enabled",
+                "account_switch_method",
             }:
                 hint["editable"] = False
         return hints
@@ -543,17 +581,3 @@ class OkwwConfig(ScriptEntry):
         await super()._activate_from_payload(
             self.normalize_payload(payload), regenerate_uuids=regenerate_uuids
         )
-
-    @model_serializer(mode="wrap")
-    def _serialize(
-        self, handler: SerializerFunctionWrapHandler, info: SerializationInfo
-    ):
-        document = super()._serialize(handler, info)
-        if (
-            info.mode == "json"
-            and ExportContext.from_dump(info.context).audience in ("persist", "export")
-            and self.activation_state == NodeState.ACTIVE
-        ):
-            # 旧宿主仍按 UserData 加载账号；只在框架已经展开集合后写回旧键。
-            document["UserData"] = document.pop("users")
-        return document

@@ -102,7 +102,7 @@ def _mas_owner(ctx: _utils_config_restore.RestoreContext) -> str | None:
 def _native_config_path(ctx: _utils_config_restore.RestoreContext) -> Path | None:
     """ok-ww 原生 working 配置目录；未配置脚本路径返回 ``None``。"""
 
-    raw = str(ctx.script_config.Info.RootPath or "").strip()
+    raw = str(ctx.script_config.info.root_path or "").strip()
     return Path(raw) / _OKWW_REL_CONFIG_DIR if raw else None
 
 
@@ -219,7 +219,7 @@ async def _native_files(
     config_path = _native_config_path(ctx)
     if config_path is None:
         return None
-    with original_access(ctx.script_config.Info.RootPath):
+    with original_access(ctx.script_config.info.root_path):
         return {
             name: path.read_bytes()
             for name, path in collect_native_files(config_path).items()
@@ -260,7 +260,7 @@ async def _restore_native(ctx: _utils_config_restore.RestoreContext, ts: str) ->
     config_path = _native_config_path(ctx)
     if config_path is None:
         raise ValueError("请先设置 ok-ww 脚本路径")
-    with original_access(ctx.script_config.Info.RootPath):
+    with original_access(ctx.script_config.info.root_path):
         restore_native_backup(config_path, ts)
 
 

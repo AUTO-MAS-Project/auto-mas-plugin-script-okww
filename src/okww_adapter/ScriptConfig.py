@@ -79,7 +79,7 @@ class ScriptConfigTask(ScriptConfigWorker):
         self.native_config_saved = False
         self.discard_reason = None
         self.gui_ready = False
-        root_path = self.script_config.Info.RootPath
+        root_path = self.script_config.info.root_path
         if root_path is None:
             raise ValueError("RootPath未配置，请检查路径设置")
         self.root_path = root_path
@@ -191,7 +191,7 @@ class ScriptConfigTask(ScriptConfigWorker):
             from .tools.config_fields import PANEL_FILES
             from .tools.plan import account_panel_values, daily_panel_patch
 
-            advanced = dict(self.panel_user.Task.NativeConfigs)
+            advanced = dict(self.panel_user.task.native_configs)
             for kind, filename in PANEL_FILES.items():
                 path = self.script_config_path / filename
                 if not path.exists():
@@ -203,16 +203,16 @@ class ScriptConfigTask(ScriptConfigWorker):
                     for field, value in daily_panel_patch(
                         self.panel_user, values, managed=managed
                     ).items():
-                        setattr(self.panel_user.Task, field, value)
+                        setattr(self.panel_user.task, field, value)
                 elif kind == "echo":
-                    self.panel_user.Task.FarmEchoConfig = account_panel_values(
+                    self.panel_user.task.farm_echo_config = account_panel_values(
                         self.panel_user, kind, values, managed=managed
                     )
                 else:
                     advanced[filename] = account_panel_values(
                         self.panel_user, kind, values, managed=managed
                     )
-            self.panel_user.Task.NativeConfigs = advanced
+            self.panel_user.task.native_configs = advanced
             await self.panel_user.commit()
             # 面板的原生文件只临时注入，不固化进共享或独立基础来源。
             for filename, original in self.panel_originals.items():

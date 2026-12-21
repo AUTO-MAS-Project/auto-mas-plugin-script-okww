@@ -20,10 +20,10 @@ async def test_echo_panel_uses_source_until_account_saved(tmp_path, monkeypatch,
     monkeypatch.chdir(app_root)
     config = OkwwConfig()
     await config.activate()
-    user_id = config.UserData.add(OkwwUserConfig, payload={"Info": {"Base": base}})
-    await config.UserData.commit()
+    user_id = config.users.add(OkwwUserConfig, payload={"Info": {"Base": base}})
+    await config.users.commit()
     script_id = uuid.uuid4()
-    config.Info.RootPath = install
+    config.info.root_path = install
     await config.commit()
     monkeypatch.setattr(
         api_service, "Config", SimpleNamespace(ScriptConfig={script_id: config})
@@ -36,9 +36,9 @@ async def test_echo_panel_uses_source_until_account_saved(tmp_path, monkeypatch,
     values = api_service.read_task_config(str(script_id), str(user_id), "echo")
     assert values["Repeat Farm Count"] == 23
     assert values["Boss"] == "Lorelei"
-    assert config.UserData[user_id].Task.FarmEchoConfig == {}
-    config.UserData[user_id].Task.FarmEchoConfig = {"Repeat Farm Count": 7}
-    await config.UserData[user_id].commit()
+    assert config.users[user_id].task.farm_echo_config == {}
+    config.users[user_id].task.farm_echo_config = {"Repeat Farm Count": 7}
+    await config.users[user_id].commit()
     assert (
         api_service.read_task_config(str(script_id), str(user_id), "echo")[
             "Repeat Farm Count"
@@ -83,11 +83,11 @@ async def test_daily_new_field_reaches_runtime_without_losing_plan_fields(tmp_pa
     from okww_adapter.AutoProxy import AutoProxyTask
 
     user = OkwwUserConfig()
-    user.Task.DailyConfig = {
+    user.task.daily_config = {
         "New native field": {"nested": [1, 2]},
         "Which to Farm": "Simulation Challenge",
     }
-    user.Task.WhichToFarm = "Forgery Challenge"
+    user.task.which_to_farm = "Forgery Challenge"
     task = AutoProxyTask.__new__(AutoProxyTask)
     task.cur_user_config = user
     task.script_config_path = tmp_path
@@ -103,10 +103,10 @@ async def test_dynamic_save_keeps_unknown_data_and_updates_legacy_daily_fields(
 ):
     config = OkwwConfig()
     await config.activate()
-    uid = config.UserData.add(OkwwUserConfig)
-    await config.UserData.commit()
+    uid = config.users.add(OkwwUserConfig)
+    await config.users.commit()
     sid = uuid.uuid4()
-    user = config.UserData[uid]
+    user = config.users[uid]
 
     async def store_update(script_id, user_id, data, *, precondition):
         assert precondition()
@@ -123,9 +123,9 @@ async def test_dynamic_save_keeps_unknown_data_and_updates_legacy_daily_fields(
         "New task option": ["one", "two"],
     }
     await api_service.save_task_config(str(sid), str(uid), "daily", values)
-    assert user.Task.WhichToFarm == "Simulation Challenge"
-    assert user.Task.DailyConfig == values
-    assert user.Task.CustomArguments == "-t DailyTask"
+    assert user.task.which_to_farm == "Simulation Challenge"
+    assert user.task.daily_config == values
+    assert user.task.custom_arguments == "-t DailyTask"
 
 
 def test_native_translation_files_follow_installation_updates(tmp_path):
@@ -156,7 +156,7 @@ def test_advanced_panels_reach_runtime_under_the_global_switch(tmp_path, quick):
 
     user = OkwwUserConfig()
     user.info.if_quick_config = quick
-    user.Task.NativeConfigs = {
+    user.task.native_configs = {
         "NightmareNestTask.json": {"Which to Farm": ["Tacet Discord Nest"]},
         "AutoCombatTask.json": {"Switch to Healer before and after Combat": False},
         "Character Config.json": {"Iuno C6": True},
@@ -166,7 +166,7 @@ def test_advanced_panels_reach_runtime_under_the_global_switch(tmp_path, quick):
     task.cur_user_config = user
     task.script_config_path = tmp_path
     task._apply_mas_overrides()
-    for filename, expected in user.Task.NativeConfigs.items():
+    for filename, expected in user.task.native_configs.items():
         path = tmp_path / filename
         if quick:
             assert json.loads(path.read_text(encoding="utf-8")) == expected
@@ -191,9 +191,9 @@ async def test_plan_fields_are_readonly_and_not_saved_as_account_defaults(monkey
 
     config = OkwwConfig()
     await config.activate()
-    uid = config.UserData.add(OkwwUserConfig)
-    await config.UserData.commit()
-    user = config.UserData[uid]
+    uid = config.users.add(OkwwUserConfig)
+    await config.users.commit()
+    user = config.users[uid]
     sid, pid = uuid.uuid4(), uuid.uuid4()
     from app.config import ConfigCollection, config_manager
 
@@ -203,8 +203,8 @@ async def test_plan_fields_are_readonly_and_not_saved_as_account_defaults(monkey
         OkwwPlanConfig,
         uid=pid,
         payload={
-            "Info": {"Mode": "ALL"},
-            "ALL": {"Key": {"WhichToFarm": "Forgery Challenge"}},
+            "info": {"mode": "ALL"},
+            "ALL": {"key": {"which_to_farm": "Forgery Challenge"}},
         },
     )
     await plans.commit()
@@ -235,10 +235,10 @@ async def test_plan_fields_are_readonly_and_not_saved_as_account_defaults(monkey
     patch = daily_panel_patch(
         user, {"Which to Farm": "Simulation Challenge", "Exit After Task": True}
     )
-    assert "WhichToFarm" not in patch
-    assert "Which to Farm" not in patch["DailyConfig"]
-    assert patch["DailyConfig"]["Exit After Task"] is True
-    assert user.Task.WhichToFarm == "Tacet Suppression"
+    assert "which_to_farm" not in patch
+    assert "Which to Farm" not in patch["daily_config"]
+    assert patch["daily_config"]["Exit After Task"] is True
+    assert user.task.which_to_farm == "Tacet Suppression"
 
 
 @pytest.mark.asyncio
@@ -248,8 +248,8 @@ async def test_monthly_card_hour_rejects_values_outside_native_contract(
 ):
     config = OkwwConfig()
     await config.activate()
-    uid = config.UserData.add(OkwwUserConfig)
-    await config.UserData.commit()
+    uid = config.users.add(OkwwUserConfig)
+    await config.users.commit()
     sid = uuid.uuid4()
     monkeypatch.setattr(
         api_service, "Config", SimpleNamespace(ScriptConfig={sid: config})
@@ -267,10 +267,10 @@ async def test_monthly_card_time_accepts_midnight_and_last_hour(monkeypatch, hou
 
     config = OkwwConfig()
     await config.activate()
-    uid = config.UserData.add(OkwwUserConfig)
-    await config.UserData.commit()
+    uid = config.users.add(OkwwUserConfig)
+    await config.users.commit()
     sid = uuid.uuid4()
-    user = config.UserData[uid]
+    user = config.users[uid]
 
     async def save(script_id, user_id, data, *, precondition):
         assert precondition()
@@ -286,7 +286,8 @@ async def test_monthly_card_time_accepts_midnight_and_last_hour(monkeypatch, hou
         str(sid), str(uid), "monthly", {"Monthly Card Time": hour}
     )
     assert (
-        user.Task.NativeConfigs["Monthly Card Config.json"]["Monthly Card Time"] == hour
+        user.task.native_configs["Monthly Card Config.json"]["Monthly Card Time"]
+        == hour
     )
     field = describe_fields({"Monthly Card Time": hour}, "monthly")[0]
     assert field["minimum"] == 0
@@ -302,8 +303,8 @@ async def test_concurrent_advanced_saves_preserve_both_panels(monkeypatch):
 
     config = OkwwConfig()
     await config.activate()
-    uid = config.UserData.add(OkwwUserConfig)
-    await config.UserData.commit()
+    uid = config.users.add(OkwwUserConfig)
+    await config.users.commit()
     sid = uuid.uuid4()
     owner = SimpleNamespace(
         ScriptConfig={sid: config}, _get_script_config_handler=lambda _: None
@@ -330,7 +331,7 @@ async def test_concurrent_advanced_saves_preserve_both_panels(monkeypatch):
         )
         await asyncio.sleep(0)
     await asyncio.gather(combat, monthly)
-    assert config.UserData[uid].Task.NativeConfigs == {
+    assert config.users[uid].task.native_configs == {
         "AutoCombatTask.json": {"Auto Target": False},
         "Monthly Card Config.json": {"Check Monthly Card": False},
     }
@@ -344,7 +345,7 @@ def test_echo_override_preserves_source_and_respects_quick_config(tmp_path, quic
 
     user = OkwwUserConfig()
     user.info.if_quick_config = quick
-    user.Task.FarmEchoConfig = {
+    user.task.farm_echo_config = {
         "Teleport to Boss": "Boss Challenge",
         "Repeat Farm Count": 5,
     }
@@ -357,4 +358,4 @@ def test_echo_override_preserves_source_and_respects_quick_config(tmp_path, quic
     values = json.loads(target.read_text(encoding="utf-8"))
     assert values["Repeat Farm Count"] == (5 if quick else 100)
     assert values["unknown"] == "preserved"
-    assert user.Task.FarmEchoConfig["Repeat Farm Count"] == 5
+    assert user.task.farm_echo_config["Repeat Farm Count"] == 5

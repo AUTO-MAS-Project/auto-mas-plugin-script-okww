@@ -50,24 +50,26 @@ async def test_builtin_accounts_survive_plugin_save_and_reload(old_game, method)
     scripts = ConfigCollection.build([OkwwConfig], payload=old)
     await scripts.activate()
     script = scripts[script_id]
-    assert script.Game.AccountSwitchMethod == method
-    script.Game.AccountSwitchMethod = "OKWW"
+    assert script.game_options.account_switch_method == method
+    script.game_options.account_switch_method = "OKWW"
     await script.commit()
     document = scripts.model_dump(context={"audience": "persist"})
     stored = document["data"][str(script_id)]
-    assert "AccountSwitch" not in stored["Game"]
-    assert stored["UserData"]["order"] == users["order"]
+    assert "AccountSwitch" not in stored["game_options"]
+    assert stored["users"]["order"] == users["order"]
     restored = ConfigCollection.build([OkwwConfig], payload=document)
     await restored.activate()
     saved = restored[script_id]
-    assert saved.Game.AccountSwitchMethod == "OKWW"
+    assert saved.game_options.account_switch_method == "OKWW"
     assert list(saved.users.keys()) == [first_id, second_id]
     assert saved.users[first_id].info.mode == "native"
     assert saved.users[first_id].info.if_quick_config is False
-    assert saved.users[first_id].Task.IfCustomArguments is False
+    assert saved.users[first_id].task.if_custom_arguments is False
     assert saved.users[first_id].custom_webhooks[hook].Info.Name == "测试通知"
     second = saved.users[second_id]
-    assert second.info.mode == "independent" and second.Data.ProxyTimes == 2
-    assert second.Task.IfCustomArguments is True
-    assert second.Task.CustomArguments == custom_arguments
-    assert second.Task.NativeConfigs == {"Character Config.json": {"future-option": 15}}
+    assert second.info.mode == "independent" and second.data.proxy_times == 2
+    assert second.task.if_custom_arguments is True
+    assert second.task.custom_arguments == custom_arguments
+    assert second.task.native_configs == {
+        "Character Config.json": {"future-option": 15}
+    }

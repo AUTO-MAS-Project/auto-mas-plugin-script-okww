@@ -127,7 +127,7 @@ async def test_desktop_login_maintenance_skips_proxy_without_retry(
     await proxy._persist_user_run_result()
 
     assert user.status == "跳过"
-    assert account.Data.LastProxyStatus == "维护中"
+    assert account.data.last_proxy_status == "维护中"
     assert len(user.log_record) == 1
     assert "服务器未开放" in proxy.cur_user_log.status
     start.assert_not_awaited()
