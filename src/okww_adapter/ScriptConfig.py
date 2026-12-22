@@ -53,6 +53,9 @@ from .tools.config_paths import (
 
 logger = get_logger("OK-WW 脚本设置")
 
+_STOP_TIMEOUT = 2.0
+_STOP_POLL_INTERVAL = 0.1
+
 
 class ScriptConfigTask(ScriptConfigWorker):
     mark_user_cancelled = False
@@ -261,15 +264,31 @@ class ScriptConfigTask(ScriptConfigWorker):
         except Exception as e:
             logger.opt(exception=True).warning(f"通过进程管理器中止 OK-WW 失败: {e}")
 
-        for path in (self.exe_path, self.root_path / _OKWW_REL_PYTHONW):
+        paths = (self.exe_path, self.root_path / _OKWW_REL_PYTHONW)
+        for path in paths:
             try:
                 await process.kill_process(path)
             except Exception as e:
                 logger.opt(exception=True).warning(f"中止 OK-WW 进程失败 ({path}): {e}")
-        for path in (self.exe_path, self.root_path / _OKWW_REL_PYTHONW):
-            if not await process.is_process_stopped(path, all_sessions=True):
-                self.expander.hold_snapshot()
-                raise RuntimeError("无法确认 OK-WW 设置窗口已退出，保留原始快照")
+
+        # taskkill 返回时进程可能仍在退出，恢复快照前须在同一轮确认两者都已退出。
+        try:
+            async with asyncio.timeout(_STOP_TIMEOUT):
+                while True:
+                    for path in paths:
+                        if not await process.is_process_stopped(
+                            path, all_sessions=True
+                        ):
+                            break
+                    else:
+                        return
+                    await asyncio.sleep(_STOP_POLL_INTERVAL)
+        except asyncio.CancelledError:
+            self.expander.hold_snapshot()
+            raise
+        except Exception as e:
+            self.expander.hold_snapshot()
+            raise RuntimeError("无法确认 OK-WW 设置窗口已退出，保留原始快照") from e
 
 
 class ScriptViewTask(ScriptConfigTask):
