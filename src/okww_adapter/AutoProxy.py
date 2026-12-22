@@ -69,6 +69,7 @@ from auto_mas_core.host.utils import io as _utils_io
 from okww_adapter.tools import wuthering_waves as _service_wuthering_waves
 
 from . import push_log as _push_log
+from .history import FailureReplay, save_batch_history, save_history
 from .proxy_worker import OkwwProxyWorker
 from .tools.account_switch import async_switch_account
 from .tools.arguments import build_custom_arguments
@@ -222,9 +223,11 @@ class AutoProxyTask(OkwwProxyWorker):
     def __init__(self, expander, user, config, *, device=None):
         super().__init__(expander, user, config, device=device)
         self.script_config = expander.script_config
-        self.history = expander.history
+        self._replay = FailureReplay()
         self.game_manager = (
-            ClientProcess(device=device) if self.script_config.Game.Enabled else None
+            ClientProcess(device=device)
+            if self.script_config.game_options.enabled
+            else None
         )
         self._latest_timestamp = None
         self._last_progress = time.monotonic()
@@ -259,7 +262,7 @@ class AutoProxyTask(OkwwProxyWorker):
         self.native_switch_unsupported = False
 
     async def check_account(self) -> str:
-        root = self.script_config.Info.RootPath
+        root = self.script_config.info.root_path
         if root is None or not root.is_dir():
             return "请设置ok-ww脚本路径"
         if not (root / _OKWW_REL_EXE).is_file():
@@ -270,22 +273,10 @@ class AutoProxyTask(OkwwProxyWorker):
             self._build_run_arguments()
         except ValueError as error:
             return f"OK-WW 启动参数错误：{error}"
-        # 启动检查早于每日重置，旧日期的次数不参与今日上限判断。
-        curdate = datetime.now(tz=_utils_constants.UTC4).strftime("%Y-%m-%d")
-        proxy_times = (
-            self.cur_user_config.Data.ProxyTimes
-            if self.cur_user_config.Data.LastProxyDate.strftime("%Y-%m-%d") == curdate
-            else 0
-        )
-        # 单独运行脚本是用户主动指定的一次性运行，不受单日代理次数上限约束
-        if (
-            self.task_info.is_queue_task
-            and self.script_config.Run.ProxyTimesLimit != 0
-            and proxy_times >= self.script_config.Run.ProxyTimesLimit
-        ):
+        if reason := self.expander.daily_limit_skip_reason(self.cur_user_config):
             await self.cur_user_item.set_state(status="跳过")
-            return "今日代理次数已达上限, 跳过该账号"
-        if self.cur_user_config.Info.RemainedDay == 0:
+            return reason
+        if self.cur_user_config.info.remained_day == 0:
             await self.cur_user_item.set_state(status="跳过")
             return "账号剩余天数为 0, 跳过该账号"
 
@@ -296,7 +287,7 @@ class AutoProxyTask(OkwwProxyWorker):
         except ValueError as error:
             return str(error)
 
-        if self.script_config.Game.Enabled:
+        if self.script_config.game_options.enabled:
             launcher_path = Path(
                 str(
                     client_launcher_path(self.cur_user_config, device=self.device) or ""
@@ -333,7 +324,7 @@ class AutoProxyTask(OkwwProxyWorker):
                 # 命中结果必须告诉用户：静默换到另一份安装会让人不知情
                 fallback = await asyncio.to_thread(
                     _service_wuthering_waves.discover_wuthering_waves_fallback,
-                    str(self.cur_user_config.Info.Resource),
+                    str(self.cur_user_config.info.server),
                 )
                 if fallback.launcher_path is not None:
                     launcher_path = fallback.launcher_path
@@ -389,7 +380,7 @@ class AutoProxyTask(OkwwProxyWorker):
                         f"未解析出鸣潮客户端程序，已运行检测与收尾改按进程名处理: {e}"
                     )
 
-        config_base = _okww_config_base(self.cur_user_config.Info.Base)
+        config_base = _okww_config_base(self.cur_user_config.info.mode)
         if config_base == _utils_constants.BASE_NATIVE:
             config_dir = root / _OKWW_REL_CONFIG_DIR
             if not config_dir.is_dir() or not any(
@@ -414,7 +405,7 @@ class AutoProxyTask(OkwwProxyWorker):
         return "Pass"
 
     async def prepare(self):
-        if self.script_config.Game.Enabled and self.device is None:
+        if self.script_config.game_options.enabled and self.device is None:
             raise ValueError("账号未选择游戏设备，请配置独立设备或继承托管设备")
         self.okww_process_manager = ProcessManager()
         self.wait_event = asyncio.Event()
@@ -423,7 +414,7 @@ class AutoProxyTask(OkwwProxyWorker):
         self.log_start_time = datetime.now().astimezone()
 
         # ── 所有 Script 路径从 RootPath 实时派生，不依赖 ConfigItem 存储值 ──
-        script_root_path = self.script_config.Info.RootPath
+        script_root_path = self.script_config.info.root_path
         if script_root_path is None:
             raise ValueError("RootPath未配置，请检查路径设置")
         self.script_root_path = script_root_path
@@ -445,15 +436,15 @@ class AutoProxyTask(OkwwProxyWorker):
         # 为空，报告聚合时自然不含其节点详情。
         self._prepare_log_details(
             self.script_log_path,
-            mode=self.cur_user_config.Notify.PushLogMode,
-            enabled=self.cur_user_config.Notify.PushLogMode != "关闭",
+            mode=self.cur_user_config.notify.push_log_mode,
+            enabled=self.cur_user_config.notify.push_log_mode != "关闭",
             rotated_name=f"{self.script_log_path.stem}.%Y-%m-%d{self.script_log_path.suffix}",
         )
 
         self.task_name = "DailyTask"
         self.task_index = 1 if self.task_name == "DailyTask" else 0
         self.okww_args = self._build_run_arguments()
-        if self.cur_user_config.Task.IfCustomArguments:
+        if self.cur_user_config.task.if_custom_arguments:
             self.task_name = "CustomTask"
             self.task_index = 0
 
@@ -492,9 +483,9 @@ class AutoProxyTask(OkwwProxyWorker):
         return self.script_log_path
 
     def _build_run_arguments(self) -> list[str]:
-        if self.cur_user_config.Task.IfCustomArguments:
-            return build_custom_arguments(self.cur_user_config.Task.CustomArguments)
-        return ["-t", _daily_task_argument(self.script_config.Info.RootPath), "-e"]
+        if self.cur_user_config.task.if_custom_arguments:
+            return build_custom_arguments(self.cur_user_config.task.custom_arguments)
+        return ["-t", _daily_task_argument(self.script_config.info.root_path), "-e"]
 
     def _runtime_panels(self) -> dict[str, dict]:
         from .tools.config_fields import runtime_panels
@@ -528,7 +519,7 @@ class AutoProxyTask(OkwwProxyWorker):
         await self._confirm_stopped(stop_game=False)
         _configure_okww_launcher(self.script_root_path)
 
-        config_base = _okww_config_base(self.cur_user_config.Info.Base)
+        config_base = _okww_config_base(self.cur_user_config.info.mode)
         if config_base != _utils_constants.BASE_NATIVE:
             # 下发前归档 MAS 配置到账号池（下发源，运行回写与覆写常规配置覆盖会
             # 改它；指纹去重，失败不阻断运行）。目标路径按三态 owner（shared 来源
@@ -610,11 +601,11 @@ class AutoProxyTask(OkwwProxyWorker):
     def _game_launch_type(self) -> str:
         """游戏启动方式（缺省回落直启态）：Client=直启客户端，Launcher=经官方启动器。"""
 
-        return str(self.script_config.Game.Type or "Client")
+        return str(self.script_config.game_options.type or "Client")
 
     async def _prepare_game_update(self) -> None:
         """复用官方启动器完成更新，不以已冻结的旧版本接口判断是否最新。"""
-        if not self.script_config.Game.IfAutoUpdate:
+        if not self.script_config.game_options.if_auto_update:
             return
         if self.launcher_path is None or not self.launcher_path.is_file():
             if (
@@ -634,7 +625,7 @@ class AutoProxyTask(OkwwProxyWorker):
         quality_arguments = (
             [
                 argument.partition("=")[2].lower()
-                for argument in split_args(self.script_config.Game.Arguments)
+                for argument in split_args(self.script_config.game_options.arguments)
                 if argument.lower().startswith("-krqlv=")
             ]
             if self._game_launch_type() == "Client"
@@ -695,7 +686,7 @@ class AutoProxyTask(OkwwProxyWorker):
                 target = self._game_process_info()
             else:
                 target = await self._launch_game_via_launcher()
-            wait_time = max(int(self.script_config.Game.WaitTime), 0)
+            wait_time = max(int(self.script_config.game_options.wait_time), 0)
             await self._push_dispatch_log(
                 f"等待游戏窗口就绪（最多 {wait_time or 60} 秒）..."
             )
@@ -711,7 +702,7 @@ class AutoProxyTask(OkwwProxyWorker):
         self._launcher_started_at = time.time()
         await self.game_manager.open_launcher(
             launcher_path,
-            *split_args(self.script_config.Game.Arguments),
+            *split_args(self.script_config.game_options.arguments),
         )
         await self._push_dispatch_log("启动器已拉起，正在等待点击「进入游戏」...")
         # 启动器交互在后台线程内同步执行，on_log 契约是同步回调；
@@ -736,7 +727,7 @@ class AutoProxyTask(OkwwProxyWorker):
     async def _launch_game_direct(self) -> None:
         """直启客户端：用户指定资源档位优先，否则沿用本次更新的档位。
 
-        待启动的客户端 exe 来自 check()：手动指定了 Game.ClientPath 时用该值，
+        待启动的客户端 exe 来自 check()：手动指定了 Game.client_path 时用该值，
         否则由启动器路径解码得到。旧启动器无法提供档位时按高清启动。
         """
 
@@ -744,7 +735,7 @@ class AutoProxyTask(OkwwProxyWorker):
         if game_process_path is None:
             raise RuntimeError("未找到鸣潮客户端程序路径，请重新导入启动器")
         await self._push_dispatch_log("未检测到运行中的客户端，正在直启鸣潮...")
-        arguments = split_args(self.script_config.Game.Arguments)
+        arguments = split_args(self.script_config.game_options.arguments)
         # 同名参数取最后一项，避免依赖游戏对重复参数的处理顺序。
         quality_indices = [
             index
@@ -785,7 +776,7 @@ class AutoProxyTask(OkwwProxyWorker):
     async def _note_launch_arguments_skipped(self) -> None:
         """游戏已在运行时不会重复启动，配了启动参数的用户要知道这轮没生效。"""
 
-        arguments = str(self.script_config.Game.Arguments or "").strip()
+        arguments = str(self.script_config.game_options.arguments or "").strip()
         if arguments:
             message = f"检测到游戏已在运行，本轮不会应用启动参数（{arguments}）"
             logger.info(message)
@@ -805,24 +796,28 @@ class AutoProxyTask(OkwwProxyWorker):
 
     async def run_account(self):
         self.curdate = datetime.now(tz=_utils_constants.UTC4).strftime("%Y-%m-%d")
-        if self.cur_user_config.Data.LastProxyDate.strftime("%Y-%m-%d") != self.curdate:
-            self.cur_user_config.Data.LastProxyDate = datetime.now(
+        if (
+            self.cur_user_config.data.last_proxy_date.strftime("%Y-%m-%d")
+            != self.curdate
+        ):
+            self.cur_user_config.data.last_proxy_date = datetime.now(
                 tz=_utils_constants.UTC4
             )
             await self.cur_user_config.commit()
-            self.cur_user_config.Data.ProxyTimes = 0
+            self.cur_user_config.data.proxy_times = 0
             await self.cur_user_config.commit()
 
         await self.cur_user_item.set_state(status="运行")
         # 任务前脚本每账号一次，先于全部重试；后置脚本由收尾阶段成对执行
         await self.run_user_scripts_before()
 
-        run_limit = int(self.script_config.Run.RunTimesLimit)
+        run_limit = int(self.script_config.run.run_times_limit)
         attempt = 0
         game_update_extended = False
         # while 而非 for：游戏更新成功时 run_limit 会在轮次内延长（至少再跑一轮）
         while attempt < run_limit and not self.run_complete:
             attempt += 1
+            self._replay.started = False
             self._latest_timestamp = None
             self._last_progress = time.monotonic()
             begin_attempt(self, attempt)
@@ -836,7 +831,10 @@ class AutoProxyTask(OkwwProxyWorker):
             await self.script_info.set_log("")
 
             # 启用游戏配置时始终由 MAS 拉起游戏
-            if self.script_config.Game.Enabled and self.game_manager is not None:
+            if (
+                self.script_config.game_options.enabled
+                and self.game_manager is not None
+            ):
                 try:
                     await self._mas_launch_game_before_task()
                 except Exception as e:
@@ -878,23 +876,23 @@ class AutoProxyTask(OkwwProxyWorker):
                 break
 
             if (
-                self.script_config.Game.AccountSwitchMethod == "MAS"
-                and not self.script_config.Game.Enabled
+                self.script_config.game_options.account_switch_method == "MAS"
+                and not self.script_config.game_options.enabled
             ):
                 await self._push_dispatch_log(
                     "未启用游戏配置，MAS 不会切换账号，将使用当前已登录的账号"
                 )
 
             # 游戏启动成功后、下发脚本配置前，按「运行前由 MAS 切换账号」开关切号。
-            # 开关在游戏配置区，依赖 Game.Enabled（未启用游戏配置则不生效）；
+            # 开关在游戏配置区，依赖 Game.enabled（未启用游戏配置则不生效）；
             # 用户未填写手机号时跳过不切换。
             if (
                 self.task_name in ("DailyTask", "CustomTask")
-                and self.script_config.Game.AccountSwitchMethod == "MAS"
-                and self.script_config.Game.Enabled
+                and self.script_config.game_options.account_switch_method == "MAS"
+                and self.script_config.game_options.enabled
                 and (self.game_manager is not None)
             ):
-                account_id = (self.cur_user_config.Info.Id or "").strip()
+                account_id = (self.cur_user_config.info.id or "").strip()
                 if not account_id:
                     await self._push_dispatch_log(
                         "未配置账号标识，MAS 不会切换账号，将使用当前已登录的账号"
@@ -939,6 +937,7 @@ class AutoProxyTask(OkwwProxyWorker):
             try:
                 with operation(self, "start_script"):
                     await self._start_okww_with_current_arguments()
+                    self._replay.started = True
             except NativeSwitchUnsupportedError:
                 self.native_switch_unsupported = True
                 await self.cur_user_log.set_state(
@@ -1035,7 +1034,12 @@ class AutoProxyTask(OkwwProxyWorker):
             await self.script_info.set_log(
                 f"{self.cur_user_log.status}\n正在中止相关程序"
             )
-            await self._confirm_stopped()
+            async with self._replay_before_stop(
+                final=attempt >= run_limit
+                or self.cur_user_log.status
+                == f"{_OKWW_ERROR_PREFIX}{_OKWW_4C_CONFIG_ERROR}"
+            ):
+                await self._confirm_stopped()
             try:
                 await Notify.send_notice(
                     LocalNotice(
@@ -1071,7 +1075,7 @@ class AutoProxyTask(OkwwProxyWorker):
                 await asyncio.sleep(10)
 
     def _game_management_enabled(self) -> bool:
-        return bool(self.script_config.Game.Enabled)
+        return bool(self.script_config.game_options.enabled)
 
     def is_log_stalled(self, latest_time: datetime, minutes: int) -> bool:
         now = time.monotonic()
@@ -1084,7 +1088,7 @@ class AutoProxyTask(OkwwProxyWorker):
     def log_signs(self) -> dict[str, LogSignMatcher]:
         if (
             self.task_name == "MultiAccountConfigTask"
-            or self.cur_user_config.Task.IfCustomArguments
+            or self.cur_user_config.task.if_custom_arguments
         ):
             return _OKWW_BATCH_LOG_SIGNS
         return _OKWW_LOG_SIGNS
@@ -1121,7 +1125,7 @@ class AutoProxyTask(OkwwProxyWorker):
                 "process_exit",
             )
         elif self.is_log_stalled(
-            latest_time, minutes=self.script_config.Run.RunTimeLimit
+            latest_time, minutes=self.script_config.run.run_time_limit
         ):
             log_status, user_item_status, key = "OK-WW 运行超时", "异常", "log_timeout"
 
@@ -1136,21 +1140,32 @@ class AutoProxyTask(OkwwProxyWorker):
             if signal_completion:
                 self.wait_event.set()
 
-    async def finish(self):
-        self.history.begin_user_history_capture(
-            self.script_info,
-            self.cur_user_item,
-            failed=bool(self.cur_user_item.log_record)
-            and not self.run_complete
-            and not self.user_state(self.cur_user_item).maintenance_skipped
-            and not self.cancelled,
+    _batch = False
+
+    def _replay_owner(self):
+        return self.cur_user_item
+
+    def _replay_before_stop(self, *, final: bool = True):
+        return self._replay.before_stop(
+            failed=final
+            and self._replay.started
+            and not (
+                self.run_complete
+                or self.user_state(self.cur_user_item).maintenance_skipped
+            )
+            and not self.cancelled
+            and self.script_config.run.failure_replay_enabled,
+            owner=self._replay_owner(),
         )
 
-        # 结束时先清理进程与监控；任务结束后始终关闭游戏（由 Game.Enabled 总开关控制）
+    async def finish(self):
+
+        # 结束时先清理进程与监控；任务结束后始终关闭游戏（由 Game.enabled 总开关控制）
         if self.log_monitor is not None:
             with suppress(Exception):
                 await self.log_monitor.stop()
-        await self._confirm_stopped()
+        async with self._replay_before_stop():
+            await self._confirm_stopped()
 
         # box 归并并交付节点后进入后续收尾。
         await self._close_log_details()
@@ -1197,12 +1212,14 @@ class AutoProxyTask(OkwwProxyWorker):
             )
 
         if history_records:
-            await self.history.save_user_history(
-                history_records,
-                script=self.script_info,
-                user=self.cur_user_item,
-                log_warning=logger.opt(exception=True).warning,
-            )
+            if not self.cancelled and self._replay.owner is self.cur_user_item:
+                self._replay.attach(history_records)
+            if self._batch:
+                await save_batch_history(
+                    self.expander, self.cur_user_item, history_records
+                )
+            else:
+                await save_history(history_records)
 
         if history_records:
             try:
@@ -1249,23 +1266,23 @@ class AutoProxyTask(OkwwProxyWorker):
         if self.cur_user_config is None:
             return
 
-        self.cur_user_config.Data.LastTaskName = self.task_name
-        self.cur_user_config.Data.LastTaskIndex = getattr(self, "task_index", 0)
+        self.cur_user_config.data.last_task_name = self.task_name
+        self.cur_user_config.data.last_task_index = getattr(self, "task_index", 0)
         await self.cur_user_config.commit()
         if self.run_complete:
             if (
-                self.cur_user_config.Data.ProxyTimes == 0
-                and self.cur_user_config.Info.RemainedDay != -1
+                self.cur_user_config.data.proxy_times == 0
+                and self.cur_user_config.info.remained_day != -1
             ):
-                self.cur_user_config.Info.RemainedDay = (
-                    self.cur_user_config.Info.RemainedDay - 1
+                self.cur_user_config.info.remained_day = (
+                    self.cur_user_config.info.remained_day - 1
                 )
                 await self.cur_user_config.commit()
-            self.cur_user_config.Data.ProxyTimes = (
-                self.cur_user_config.Data.ProxyTimes + 1
+            self.cur_user_config.data.proxy_times = (
+                self.cur_user_config.data.proxy_times + 1
             )
             await self.cur_user_config.commit()
-            self.cur_user_config.Data.LastProxyStatus = "成功"
+            self.cur_user_config.data.last_proxy_status = "成功"
             await self.cur_user_config.commit()
             await self.cur_user_item.set_state(status="完成")
             logger.success(f"账号 {self.cur_user_uid} 的 OK-WW 自动代理任务已完成")
@@ -1274,7 +1291,7 @@ class AutoProxyTask(OkwwProxyWorker):
                 self.cur_user_item
             ).maintenance_skipped
             # 维护跳过不是失败：保留「跳过」状态并记录维护结果。
-            self.cur_user_config.Data.LastProxyStatus = (
+            self.cur_user_config.data.last_proxy_status = (
                 "维护中" if maintenance_skipped else "失败"
             )
             await self.cur_user_config.commit()
@@ -1300,7 +1317,8 @@ class AutoProxyTask(OkwwProxyWorker):
                 ),
             )
         with suppress(Exception):
-            await self._confirm_stopped()
+            async with self._replay_before_stop():
+                await self._confirm_stopped()
 
         # 推送通知（复用 Notify）
         try:
@@ -1385,7 +1403,7 @@ class AutoProxyTask(OkwwProxyWorker):
         return stopped
 
     async def _kill_game_process(self) -> None:
-        """结束游戏与官方启动器：任务结束/失败/异常时始终触发（由 Game.Enabled 总开关控制）"""
+        """结束游戏与官方启动器：任务结束/失败/异常时始终触发（由 Game.enabled 总开关控制）"""
         if self.game_manager is not None and self._launcher_started_at is not None:
             if self.game_process_path is not None:
                 try:

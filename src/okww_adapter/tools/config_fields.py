@@ -61,10 +61,10 @@ PANEL_DEFAULTS = {
 def panel_values(user, kind: str) -> dict:
     """面板数据保持原生键名，已有日常与4C字段继续兼容。"""
     if kind == "daily":
-        return dict(user.Task.DailyConfig)
+        return dict(user.task.daily_config)
     if kind == "echo":
-        return dict(user.Task.FarmEchoConfig)
-    return dict(user.Task.NativeConfigs.get(PANEL_FILES[kind], {}))
+        return dict(user.task.farm_echo_config)
+    return dict(user.task.native_configs.get(PANEL_FILES[kind], {}))
 
 
 def runtime_panels(user, *, planned: dict[str, dict] | None = None) -> dict[str, dict]:
@@ -72,7 +72,7 @@ def runtime_panels(user, *, planned: dict[str, dict] | None = None) -> dict[str,
     from .plan import account_daily_fields, plan_panels, validate_plan_targets
 
     result = {}
-    if user.Info.IfQuickConfig:
+    if user.info.if_quick_config:
         result = {
             filename: panel_values(user, kind) for kind, filename in PANEL_FILES.items()
         }

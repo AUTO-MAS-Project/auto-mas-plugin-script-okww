@@ -49,14 +49,14 @@ def resolve_startup_arguments(
     from .tools.arguments import build_custom_arguments, daily_task_argument
 
     config = get_script(script_id)
-    native = config.Game.AccountSwitchMethod in ("OKWW", "OKWW_SINGLE")
+    native = config.game_options.account_switch_method in ("OKWW", "OKWW_SINGLE")
     if custom:
         return build_custom_arguments(arguments), native
     if native:
         return ["-t", "MultiAccountConfigTask", "-e"], True
-    if config.Info.RootPath is None:
+    if config.info.root_path is None:
         raise ValueError("请设置 ok-ww 脚本路径")
-    return ["-t", daily_task_argument(config.Info.RootPath), "-e"], False
+    return ["-t", daily_task_argument(config.info.root_path), "-e"], False
 
 
 def read_task_config(
@@ -77,27 +77,27 @@ def read_task_config(
     from .tools.plan import DAILY_FIELD_NAMES, plan_panels
 
     config = get_script(script_id)
-    user = config.UserData[uuid.UUID(user_id)]
+    user = config.users[uuid.UUID(user_id)]
     if include_plan and config.is_locked:
         raise ValueError("OK-WW 正在运行，请结束任务后编辑")
     filename = PANEL_FILES[kind]
     saved = panel_values(user, kind)
     values = deepcopy(PANEL_DEFAULTS[kind])
-    owner = owner_for_mode(user.Info.Base, user_id)
+    owner = owner_for_mode(user.info.mode, user_id)
     root = None
     if owner is None:
-        if config.Info.RootPath is None:
+        if config.info.root_path is None:
             if include_plan and not saved:
                 raise ValueError("请先设置 OK-WW 安装路径")
         else:
-            root = config.Info.RootPath / _OKWW_REL_CONFIG_DIR
+            root = config.info.root_path / _OKWW_REL_CONFIG_DIR
     else:
         root = mas_config_dir(script_id, owner)
     if root is not None:
         path = root / filename
         from .tools.installation import original_access
 
-        with original_access(config.Info.RootPath) if owner is None else nullcontext():
+        with original_access(config.info.root_path) if owner is None else nullcontext():
             if path.exists():
                 values.update(io.read_dict_file(path))
     # 新增的来源字段可被发现，账号已保存的字段保持优先。
@@ -106,7 +106,7 @@ def read_task_config(
         # 总开关关闭时仍显示已保存的账号值；执行时是否下发由 runtime_panels 决定。
         values.update(
             {
-                raw_name: getattr(user.Task, name)
+                raw_name: getattr(user.task, name)
                 for name, raw_name in DAILY_FIELD_NAMES.items()
             }
         )
@@ -129,7 +129,7 @@ async def save_task_config(
 
     # 整个面板映射的读、改、写须与其他配置提交处于同一执行门内。
     async with config_manager.execution_gate():
-        user = config.UserData[uuid.UUID(user_id)]
+        user = config.users[uuid.UUID(user_id)]
         if kind == "monthly" and "Monthly Card Time" in values:
             hour = values["Monthly Card Time"]
             if (
@@ -141,18 +141,18 @@ async def save_task_config(
         if kind == "daily":
             patch = daily_panel_patch(user, values)
         elif kind == "echo":
-            patch = {"FarmEchoConfig": account_panel_values(user, kind, values)}
+            patch = {"farm_echo_config": account_panel_values(user, kind, values)}
         else:
             patch = {
-                "NativeConfigs": {
-                    **user.Task.NativeConfigs,
+                "native_configs": {
+                    **user.task.native_configs,
                     PANEL_FILES[kind]: account_panel_values(user, kind, values),
                 }
             }
         saved = await Config.update_user(
             script_id,
             user_id,
-            {"Task": patch},
+            {"task": patch},
             precondition=lambda: not config.is_locked,
         )
         if not saved:
@@ -163,7 +163,7 @@ def read_config_labels(script_id: str, locale: str) -> dict[str, str]:
     from .tools.config_fields import load_labels
 
     config = get_script(script_id)
-    return load_labels(config.Info.RootPath, locale)
+    return load_labels(config.info.root_path, locale)
 
 
 def describe_task_config(
@@ -174,7 +174,7 @@ def describe_task_config(
 
     values = read_task_config(script_id, user_id, kind)
     fields = describe_fields(values, kind)
-    user = Config.ScriptConfig[uuid.UUID(script_id)].UserData[uuid.UUID(user_id)]
+    user = Config.ScriptConfig[uuid.UUID(script_id)].users[uuid.UUID(user_id)]
     managed = plan_managed_fields(user, kind)
     for field in fields:
         field["disabled"] = field["name"] in managed
@@ -194,18 +194,18 @@ def describe_plan_configs(plan_id: str, day: str, locale: str) -> list[dict]:
     from .tools.plan import panel_overrides
 
     plan, group = get_plan_day(plan_id, day)
-    configs = panel_overrides(getattr(plan, group).Key.model_dump(exclude_none=True))
+    configs = panel_overrides(getattr(plan, group).key.model_dump(exclude_none=True))
     reference = next(
         (
             (script_id, script, user_id)
             for script_id, script in Config.ScriptConfig.items()
             if isinstance(script, RuntimeOkwwConfig) and not script.is_locked
-            for user_id, user in script.UserData.items()
-            if user.Info.PlanMode == plan.uid
+            for user_id, user in script.users.items()
+            if user.info.plan_mode == plan.uid
         ),
         None,
     )
-    labels = load_labels(reference[1].Info.RootPath, locale) if reference else {}
+    labels = load_labels(reference[1].info.root_path, locale) if reference else {}
     result = []
     for kind, filename in PANEL_FILES.items():
         values = deepcopy(PANEL_DEFAULTS[kind])
@@ -258,7 +258,7 @@ def get_plan_day(plan_id: str, day: str):
     )
     if group != day:
         raise ValueError("无效的计划日期")
-    return plan, group
+    return plan, plan.slot_field(group)
 
 
 async def save_plan_configs(plan_id: str, day: str, configs: dict[str, dict]) -> None:
@@ -282,8 +282,8 @@ async def save_plan_configs(plan_id: str, day: str, configs: dict[str, dict]) ->
         key = {name: daily.pop(raw, None) for name, raw in DAILY_FIELD_NAMES.items()}
         for values in native.values():
             values.pop("Exit After Task", None)
-        key["Configs"] = {name: values for name, values in native.items() if values}
+        key["configs"] = {name: values for name, values in native.items() if values}
         validated = OkwwPlanKey.model_validate(key)
         await Config.update_plan(
-            str(plan.uid), {group: {"Key": validated.model_dump()}}
+            str(plan.uid), {group: {"key": validated.model_dump()}}
         )

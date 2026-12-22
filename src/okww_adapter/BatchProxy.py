@@ -13,7 +13,7 @@ from auto_mas_core.host.utils import io as _utils_io
 
 from . import push_log
 from .AutoProxy import _OKWW_ERROR_PREFIX, AutoProxyTask
-from .tools.arguments import selects_native_batch
+from .tools.arguments import build_custom_arguments, selects_native_batch
 from .tools.batch_config import (
     DAILY_TASK,
     completed_accounts,
@@ -29,6 +29,18 @@ from .tools.config_paths import _okww_mas_config_dir
 
 logger = get_logger("OK-WW 批次")
 _BATCH_FAILURE_LOG = "MultiAccountConfigTask:info_set 状态 执行失败"
+
+
+def batch_run_arguments(config) -> list[str]:
+    if config.task.if_custom_arguments:
+        arguments = build_custom_arguments(config.task.custom_arguments)
+        if not selects_native_batch(arguments):
+            raise ValueError(
+                "使用 ok-ww 切号时，请关闭自定义启动参数，"
+                "或仅指定一个任务 -t MultiAccountConfigTask"
+            )
+        return arguments
+    return ["-t", "MultiAccountConfigTask", "-e"]
 
 
 class BatchProxyTask(AutoProxyTask):
@@ -50,6 +62,7 @@ class BatchProxyTask(AutoProxyTask):
         super().__init__(expander, user, config, device=device)
         # 准入检查始终保留真实账号节点；运行节点在 prepare 中另建。
         self.participants = participants
+        self.participant_configs = {user.info.user_id: config}
         self.panel_snapshots = panel_snapshots or {}
         self.succeeded = set()
         self.pending = set()
@@ -62,15 +75,7 @@ class BatchProxyTask(AutoProxyTask):
         self.attempted_accounts = set()
 
     def _build_run_arguments(self) -> list[str]:
-        if self.cur_user_config.Task.IfCustomArguments:
-            arguments = super()._build_run_arguments()
-            if not selects_native_batch(arguments):
-                raise ValueError(
-                    "使用 ok-ww 切号时，请关闭自定义启动参数，"
-                    "或仅指定一个任务 -t MultiAccountConfigTask"
-                )
-            return arguments
-        return ["-t", "MultiAccountConfigTask", "-e"]
+        return batch_run_arguments(self.cur_user_config)
 
     def snapshot_panels(self, now: datetime) -> dict[str, dict]:
         from .tools.config_fields import runtime_panels
@@ -105,10 +110,10 @@ class BatchProxyTask(AutoProxyTask):
 
         config = self.cur_user_config
         root = (
-            self.script_config.Info.RootPath / "data/apps/ok-ww/working/configs"
-            if config.Info.Base == "native"
+            self.script_config.info.root_path / "data/apps/ok-ww/working/configs"
+            if config.info.mode == "native"
             else _okww_mas_config_dir(
-                self.script_info.script_id, str(self.cur_user_uid), config.Info.Base
+                self.script_info.script_id, str(self.cur_user_uid), config.info.mode
             )
         )
         result = {}
@@ -122,16 +127,10 @@ class BatchProxyTask(AutoProxyTask):
         return result
 
     def _participant_config(self, user_id: str):
-        entries = self.expander.group_entries
-        if entries:
-            return entries[user_id]
-        # 普通分身派发只收到当前 worker 的账号配置，没有完整用户表。
-        if user_id == self.user_info.user_id:
-            return self.user_config
-        if self.expander.account_group_scope is not None or len(self.participants) == 1:
-            raise ValueError(f"未收到参与账号「{user_id}」的配置")
-        # 主桌面批跑的其余账号已由展开器在本地加锁。
-        return self.script_config.users[uuid.UUID(user_id)]
+        try:
+            return self.participant_configs[user_id]
+        except KeyError:
+            raise ValueError(f"未收到参与账号「{user_id}」的配置") from None
 
     async def check_account(self):
         result = await super().check_account()
@@ -141,7 +140,7 @@ class BatchProxyTask(AutoProxyTask):
         for user in self.participants:
             config = self._participant_config(user.user_id)
             try:
-                key = normalize_account_key(config.Info.Id)
+                key = normalize_account_key(config.info.id)
             except ValueError as error:
                 return f"用户「{user.name}」无法使用 ok-ww 切号：{error}"
             if key in identifiers:
@@ -162,9 +161,9 @@ class BatchProxyTask(AutoProxyTask):
         today = datetime.now(tz=_utils_constants.UTC4)
         for user in self.participants:
             config = self._participant_config(user.user_id)
-            if config.Data.LastProxyDate.date() != today.date():
-                config.Data.LastProxyDate = today
-                config.Data.ProxyTimes = 0
+            if config.data.last_proxy_date.date() != today.date():
+                config.data.last_proxy_date = today
+                config.data.proxy_times = 0
                 await config.commit()
         self.task_name = "MultiAccountConfigTask"
         self.okww_args = self._build_run_arguments()
@@ -173,7 +172,7 @@ class BatchProxyTask(AutoProxyTask):
         if self._log_source is None:
             self._prepare_log_details(
                 self.script_log_path,
-                mode=self.cur_user_config.Notify.PushLogMode,
+                mode=self.cur_user_config.notify.push_log_mode,
                 enabled=True,
                 rotated_name=f"{self.script_log_path.stem}.%Y-%m-%d{self.script_log_path.suffix}",
             )
@@ -185,9 +184,9 @@ class BatchProxyTask(AutoProxyTask):
             config = self._participant_config(user.user_id)
             root = (
                 self.script_config_path
-                if config.Info.Base == "native"
+                if config.info.mode == "native"
                 else _okww_mas_config_dir(
-                    self.script_info.script_id, user.user_id, config.Info.Base
+                    self.script_info.script_id, user.user_id, config.info.mode
                 )
             )
             daily = root / "DailyTask.json"
@@ -199,7 +198,7 @@ class BatchProxyTask(AutoProxyTask):
             if not isinstance(values, dict):
                 raise ValueError(f"日常配置格式错误: {daily}")
             values.update(self.panel_snapshots[user.user_id].get("DailyTask.json", {}))
-            key = normalize_account_key(config.Info.Id)
+            key = normalize_account_key(config.info.id)
             self.account_users[key] = user
             self.accounts.append(
                 {
@@ -210,7 +209,7 @@ class BatchProxyTask(AutoProxyTask):
                 }
             )
             await user.set_state(status="运行")
-            self.user_state(user).push_log_mode = config.Notify.PushLogMode
+            self.user_state(user).push_log_mode = config.notify.push_log_mode
             record = await user.add_log_record(self.log_start_time, LogRecord())
             self.batch_records[user.user_id] = record
 
@@ -335,6 +334,13 @@ class BatchProxyTask(AutoProxyTask):
                         (entry.log_type, entry.text, entry.timestamp)
                     )
 
+    _batch = True
+
+    def _replay_owner(self):
+        # 已完成或未轮到的账号不领回放。多人失败时没有唯一归属。
+        failed = self.attempted_accounts - self.succeeded
+        return self.account_users[next(iter(failed))] if len(failed) == 1 else None
+
     async def finish(self):
         # 原始参与名单贯穿全部补跑；成功账号只在最终收尾计数一次。
         maintenance_skipped = self.user_state(self.cur_user_item).maintenance_skipped
@@ -342,7 +348,8 @@ class BatchProxyTask(AutoProxyTask):
             with suppress(Exception):
                 await self.log_monitor.stop()
         try:
-            await self._confirm_stopped()
+            async with self._replay_before_stop():
+                await self._confirm_stopped()
         except script_install.InstallUnsafeError as error:
             # 只用已观察的结论结算任务树，此时结果文件仍可能被旧进程写入。
             for user in self.participants:
@@ -372,7 +379,7 @@ class BatchProxyTask(AutoProxyTask):
                     datetime.now().astimezone(), LogRecord()
                 )
             self.run_complete = (
-                normalize_account_key(self.cur_user_config.Info.Id) in self.succeeded
+                normalize_account_key(self.cur_user_config.info.id) in self.succeeded
             )
             skipped = maintenance_skipped and not self.run_complete
             self.user_state(user).maintenance_skipped = skipped
@@ -388,7 +395,7 @@ class BatchProxyTask(AutoProxyTask):
             elif self.native_switch_unsupported:
                 status = NATIVE_SWITCH_UNSUPPORTED_MESSAGE
             else:
-                key = normalize_account_key(self.cur_user_config.Info.Id)
+                key = normalize_account_key(self.cur_user_config.info.id)
                 status = self.account_failures.get(
                     key,
                     "OK-WW 账号未完成"

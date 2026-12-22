@@ -7,12 +7,12 @@ from auto_mas_core.host.core import Config
 from okww_adapter.config import OkwwPlanConfig, OkwwUserConfig
 
 DAILY_FIELD_NAMES = {
-    "WhichToFarm": "Which to Farm",
-    "WhichTacetSuppressionToFarm": "Which Tacet Suppression to Farm",
-    "WhichForgeryChallengeToFarm": "Which Forgery Challenge to Farm",
-    "MaterialSelection": "Material Selection",
-    "FarmNightmareNestForDailyEcho": "Farm Nightmare Nest for Daily Echo",
-    "AdditionalTasks": "Additional Tasks to Run After Daily Task",
+    "which_to_farm": "Which to Farm",
+    "which_tacet_suppression_to_farm": "Which Tacet Suppression to Farm",
+    "which_forgery_challenge_to_farm": "Which Forgery Challenge to Farm",
+    "material_selection": "Material Selection",
+    "farm_nightmare_nest_for_daily_echo": "Farm Nightmare Nest for Daily Echo",
+    "additional_tasks": "Additional Tasks to Run After Daily Task",
 }
 
 
@@ -20,14 +20,14 @@ def plan_panels(
     user: OkwwUserConfig, *, now: datetime | None = None
 ) -> dict[str, dict]:
     """当天计划按北京时间 04:00 切日，与既有周计划及轮换共用入口。"""
-    if user.Info.PlanMode == "Fixed":
+    if user.info.plan_mode == "Fixed":
         return {}
-    plan = Config.PlanConfig[user.Info.PlanMode]
+    plan = Config.PlanConfig[user.info.plan_mode]
     if not isinstance(plan, OkwwPlanConfig):
         raise ValueError("所选计划不是 Okww 计划表")
     if now is None:
         return panel_overrides(plan.get_current_key())
-    key = getattr(plan, plan.current_group(now)).Key
+    key = getattr(plan, plan.slot_field(plan.current_group(now))).key
     return panel_overrides(key.model_dump(exclude_none=True))
 
 
@@ -39,7 +39,7 @@ def panel_overrides(key: dict) -> dict[str, dict]:
             for field, value in values.items()
             if field != "Exit After Task"
         }
-        for name, values in key["Configs"].items()
+        for name, values in key["configs"].items()
     }
     daily = result.setdefault("DailyTask.json", {})
     daily.update(
@@ -51,8 +51,8 @@ def panel_overrides(key: dict) -> dict[str, dict]:
 def account_daily_fields(user: OkwwUserConfig) -> dict:
     """读取启用叠加的账号快捷字段。"""
     return (
-        {raw: getattr(user.Task, name) for name, raw in DAILY_FIELD_NAMES.items()}
-        if user.Info.IfQuickConfig
+        {raw: getattr(user.task, name) for name, raw in DAILY_FIELD_NAMES.items()}
+        if user.info.if_quick_config
         else {}
     )
 
@@ -85,7 +85,7 @@ def daily_panel_patch(
     if managed is None:
         managed = plan_managed_fields(user)
     return {
-        "DailyConfig": account_panel_values(user, "daily", values, managed=managed),
+        "daily_config": account_panel_values(user, "daily", values, managed=managed),
         **{
             name: values[key]
             for name, key in DAILY_FIELD_NAMES.items()

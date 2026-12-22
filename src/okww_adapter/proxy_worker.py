@@ -73,15 +73,15 @@ class OkwwProxyWorker(AutoProxyWorker):
 
     @property
     def run_timeout_seconds(self) -> float:
-        return self.script_config.Run.HardTimeLimit * 60
+        return self.script_config.run.hard_time_limit * 60
 
     async def run_user_scripts_before(self) -> None:
         """执行账号级任务前脚本；每账号一次，先于全部重试。"""
 
         self._user_scripts_started = True
-        if getattr(self.cur_user_config.Info, "IfScriptBeforeTask", False):
+        if getattr(self.cur_user_config.info, "if_script_before_task", False):
             await execute_script_task(
-                getattr(self.cur_user_config.Info, "ScriptBeforeTask", None),
+                getattr(self.cur_user_config.info, "script_before_task", None),
                 "脚本前任务",
             )
 
@@ -91,10 +91,10 @@ class OkwwProxyWorker(AutoProxyWorker):
         if not self._user_scripts_started:
             return
         self._user_scripts_started = False
-        if getattr(self.cur_user_config.Info, "IfScriptAfterTask", False):
+        if getattr(self.cur_user_config.info, "if_script_after_task", False):
             try:
                 await execute_script_task(
-                    getattr(self.cur_user_config.Info, "ScriptAfterTask", None),
+                    getattr(self.cur_user_config.info, "script_after_task", None),
                     "脚本后任务",
                 )
             except Exception as error:

@@ -43,8 +43,8 @@ async def test_detailed_plan_overrides_switch_at_0400(monkeypatch):
             "FarmEchoTask.json": {"Repeat Farm Count": 12},
         },
     )
-    assert plans[pid].Tuesday.Key.WhichTacetSuppressionToFarm == 5
-    assert plans[pid].Monday.Key.WhichTacetSuppressionToFarm == 3
+    assert plans[pid].tuesday.key.which_tacet_suppression_to_farm == 5
+    assert plans[pid].monday.key.which_tacet_suppression_to_farm == 3
     assert describe_plan_configs(str(pid), "Tuesday", "zh_CN")[1]["overrides"] == {
         "Repeat Farm Count": 12
     }

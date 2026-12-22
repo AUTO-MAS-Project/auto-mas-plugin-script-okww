@@ -132,8 +132,8 @@ async def get_okww_task_config_api(
         values, fields = describe_task_config(scriptId, userId, kind)
         user = get_script(scriptId).users[userId]
         return OkwwTaskConfigOut(
-            base=user.Info.Base,
-            if_quick_config=user.Info.IfQuickConfig,
+            base=user.info.mode,
+            if_quick_config=user.info.if_quick_config,
             code=200,
             status="success",
             message="",
@@ -229,8 +229,8 @@ async def get_okww_plan_configs_api(
     try:
         plan, _ = get_plan_day(plan_id, day)
         return OkwwPlanConfigsOut(
-            mode=plan.Info.Mode,
-            rotate_days=plan.Info.RotateDays,
+            mode=plan.info.mode,
+            rotate_days=plan.info.rotate_days,
             data=describe_plan_configs(plan_id, day, locale),
         )
     except (ValueError, KeyError, TypeError, OSError, RuntimeError) as error:

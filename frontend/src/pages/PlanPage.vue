@@ -45,8 +45,8 @@ async function loadSlot() {
 }
 let slotScope = ''
 watch([() => panel.target.planId, panel.configRevision], () => {
-  const info = panel.values.value.Info
-  const scope = [panel.target.planId, info?.Mode, info?.RotateDays].join(':')
+  const info = panel.values.value.info
+  const scope = [panel.target.planId, info?.mode, info?.rotate_days].join(':')
   if (scope === slotScope) return
   slotScope = scope
   void loadSlot()
