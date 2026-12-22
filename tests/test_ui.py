@@ -157,6 +157,13 @@ async def test_native_okww_panels_served(editor):
         assert ctx.frontendSurfaces == {
             page: frontend.surface_mount(name=NAME, page=page)
         }
+        if page == "user":
+            assert [(t.key, t.kind) for t in ctx.backupTargets] == [
+                ("mas", "user"),
+                ("native", "script"),
+            ]
+        else:
+            assert ctx.backupTargets == []
 
         js = await client.get(f"{root}/{page}.js")
         css = await client.get(f"{root}/{page}.css")
