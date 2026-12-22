@@ -327,7 +327,7 @@ class OkwwUserConfig(UserEntry):
             }
         )
         last_task_index = int(self.data.last_task_index or 0)
-        task_label = self.OKWW_TASK_BOOK.get(last_task_index, "未知")
+        task_label = self.okww_task_book.get(last_task_index, "未知")
         if self.data.last_task_name == "MultiAccountConfigTask":
             task_label = "原生多账号配置"
         elif self.data.last_task_name == "CustomTask":
