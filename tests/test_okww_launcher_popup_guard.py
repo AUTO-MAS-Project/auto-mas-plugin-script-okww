@@ -259,6 +259,32 @@ def test_ready_flicker_near_deadline_restores_original_deadline(monkeypatch, tmp
     assert screenshots == [10]
 
 
+def test_plain_tip_overlay_without_close_button_times_out_at_deadline(
+    monkeypatch, tmp_path
+):
+    """普通「提示」遮罩未识别到关闭按钮时，不得穿透用底层「进入游戏」反复续期。"""
+    start_box = (1598, 942, 121, 31)
+    clock, clicks, screenshots = _stub_launcher_env(
+        monkeypatch,
+        tmp_path,
+        read_texts=lambda _hwnd: [
+            ("提示", (900, 360, 60, 26)),
+            ("进入游戏", start_box),
+        ],
+    )
+
+    with pytest.raises(RuntimeError, match="等待鸣潮启动器确认更新完成超时"):
+        launcher_start.start_game_via_launcher(
+            launcher_path=Path("launcher.exe"),
+            update_only=True,
+            on_log=lambda _: None,
+        )
+
+    assert clicks == []
+    assert clock.now <= launcher_start._FIND_BUTTON_TIMEOUT + 2
+    assert screenshots == [10]
+
+
 @pytest.mark.asyncio
 async def test_auto_proxy_does_not_retry_on_manual_launcher_action(
     tmp_path, monkeypatch

@@ -902,7 +902,11 @@ def start_game_via_launcher(
                     last_start_click = None
                     start_click_exhausted_logged = False
                     _pause(1, stop_event)
-                    continue
+                else:
+                    # 未识别到关闭按钮时不得穿透遮罩用底层按钮判就绪或点击，
+                    # 保留原截止时间并可取消地等待下一帧。
+                    _pause(2, stop_event)
+                continue
 
             # 游戏下载/校验解压进行中：基于忙碌态动态续延等待，并以进度签名
             # 检测卡死（校验解压阶段进度行为「过程不消耗流量 88.08%」）
@@ -951,11 +955,12 @@ def start_game_via_launcher(
                     # 接近原截止时间才首次识别到就绪时，仅给这一次稳定观察留够
                     # 采样窗口；原 deadline 不改写，失去就绪态后立即清空，防止靠
                     # 闪烁无限续时。
-                    ready_deadline = (
-                        now
-                        + _UPDATE_READY_STABLE_SECONDS
-                        + _UPDATE_READY_STABLE_POLL_BUFFER_SECONDS
-                    )
+                    if now < deadline:
+                        ready_deadline = (
+                            now
+                            + _UPDATE_READY_STABLE_SECONDS
+                            + _UPDATE_READY_STABLE_POLL_BUFFER_SECONDS
+                        )
                     on_log("启动器显示可进入游戏，正在等待更新检查状态稳定...")
                 elif now - ready_since >= _UPDATE_READY_STABLE_SECONDS:
                     _write_diagnostic("\n状态：官方启动器已确认游戏可启动\n")
