@@ -7,15 +7,15 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
-from auto_mas_core.host.core import Config
-
 from app.task.history_core import TaskHistorySession
+from auto_mas_core.host.core import Config
+from tests.support.scheduler import create_runtime_tree
+
 from okww_adapter import AutoProxy
 from okww_adapter.config import OkwwConfig, OkwwUserConfig
 from okww_adapter.expander import OkwwExpander
 from okww_adapter.tools import launcher_start
 from okww_adapter.tools.installation import NativeSnapshot
-from tests.support.scheduler import create_runtime_tree
 
 
 def _stub_launcher_env(monkeypatch, tmp_path, *, read_texts):
@@ -91,7 +91,8 @@ def test_update_choice_popup_reports_immediately_without_auto_confirm(
     )
 
     with pytest.raises(
-        launcher_start.LauncherManualActionRequired, match="更新游戏提醒"
+        launcher_start.LauncherManualActionRequired,
+        match="更新游戏提醒.*重新打开官方启动器，完成更新后再运行",
     ):
         launcher_start.start_game_via_launcher(
             launcher_path=Path("launcher.exe"),
@@ -119,7 +120,8 @@ def test_unknown_translucent_popup_fails_fast_after_update_retries(
     )
 
     with pytest.raises(
-        launcher_start.LauncherManualActionRequired, match="仍未开始下载"
+        launcher_start.LauncherManualActionRequired,
+        match="仍未开始下载.*重新打开官方启动器，完成更新后再运行",
     ):
         launcher_start.start_game_via_launcher(
             launcher_path=Path("launcher.exe"),
@@ -150,7 +152,8 @@ def test_unknown_opaque_popup_blocking_action_roi_times_out_within_start_window(
     )
 
     with pytest.raises(
-        launcher_start.LauncherManualActionRequired, match="长时间未进入下载状态"
+        launcher_start.LauncherManualActionRequired,
+        match="长时间未进入下载状态.*重新打开官方启动器，完成更新后再运行",
     ):
         launcher_start.start_game_via_launcher(
             launcher_path=Path("launcher.exe"),
@@ -193,6 +196,67 @@ def test_normal_download_extends_deadline_past_start_window(monkeypatch, tmp_pat
     assert clicks == [(10, update_box)]
     assert clock.now >= 200
     assert screenshots == []
+
+
+def test_update_ready_near_start_deadline_completes_stable_window(
+    monkeypatch, tmp_path
+):
+    """接近 120s 截止时间才首次看到「进入游戏」时，允许跑完 10s 稳定观察。"""
+    update_box = (1627, 940, 64, 34)
+    start_box = (1598, 942, 121, 31)
+
+    def read_texts(_hwnd):
+        if not clicks:
+            return [("更新", update_box)]
+        if clock.now < 115:
+            return []
+        return [("进入游戏", start_box)]
+
+    clock, clicks, screenshots = _stub_launcher_env(
+        monkeypatch, tmp_path, read_texts=read_texts
+    )
+
+    result = launcher_start.start_game_via_launcher(
+        launcher_path=Path("launcher.exe"),
+        update_only=True,
+        on_log=lambda _: None,
+    )
+
+    assert result is None
+    assert clicks == [(10, update_box)]
+    assert clock.now >= 125
+    assert screenshots == []
+
+
+def test_ready_flicker_near_deadline_restores_original_deadline(monkeypatch, tmp_path):
+    """接近截止时间闪现「进入游戏」后又失去就绪态时，立即恢复原截止时间而非无限续时。"""
+    update_box = (1627, 940, 64, 34)
+    start_box = (1598, 942, 121, 31)
+
+    def read_texts(_hwnd):
+        if not clicks:
+            return [("更新", update_box)]
+        if 115 <= clock.now < 121:
+            return [("进入游戏", start_box)]
+        return []
+
+    clock, clicks, screenshots = _stub_launcher_env(
+        monkeypatch, tmp_path, read_texts=read_texts
+    )
+
+    with pytest.raises(
+        launcher_start.LauncherManualActionRequired,
+        match="长时间未进入下载状态.*重新打开官方启动器，完成更新后再运行",
+    ):
+        launcher_start.start_game_via_launcher(
+            launcher_path=Path("launcher.exe"),
+            update_only=True,
+            on_log=lambda _: None,
+        )
+
+    assert clicks == [(10, update_box)]
+    assert clock.now <= launcher_start._UPDATE_START_TIMEOUT + 3
+    assert screenshots == [10]
 
 
 @pytest.mark.asyncio
