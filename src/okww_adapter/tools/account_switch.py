@@ -47,6 +47,7 @@ from contextvars import ContextVar
 from datetime import datetime
 from pathlib import Path
 from threading import Event
+from typing import Literal
 
 import numpy as np
 from auto_mas_core.host.tools import error_screenshot as _tool_error_screenshot
@@ -56,7 +57,7 @@ from auto_mas_core.host.utils import display as _utils_display
 from auto_mas_core.host.utils_common import game_window as _game_window
 from PIL import Image
 
-from .launcher_start import find_client_pids, find_game_pids
+from .launcher_start import _items_in_roi, find_client_pids, find_game_pids
 from .maintenance import GameMaintenanceDetected, find_game_maintenance_text
 
 if IS_WINDOWS:
@@ -121,6 +122,8 @@ _IN_GAME_UPDATE_TIMEOUT = 1800.0
 _IN_GAME_STALL_SECONDS = 60.0
 # 游戏内更新/加载等待的轮询间隔（比窗口等待更宽松，降低长等待期 OCR 负载）。
 _IN_GAME_POLL_INTERVAL = 3.0
+_STARTUP_OCR_REFRESH_SECONDS = 9.0
+_VERIFY_INTERVAL = 0.6
 # 游戏内更新完成提示重启：弹窗正文「更新完成，游戏即将重启。」。判据只认
 # 高区分度的「游戏即将重启」——「更新完成」较通用（公告正文可能含），两短语
 # 同屏 AND 又会因 OCR 切分/截断漏触发，单选高区分度短语兼顾两侧。
@@ -129,7 +132,7 @@ _RESTART_PROMPT_TEXTS = ("游戏即将重启",)
 _RESTART_WINDOW_WAIT_SECONDS = 120.0
 # 游戏内公告弹窗特征：弹窗顶部「推荐/公告/资讯」页签中的「资讯」——标题画面
 # 右侧竖排仅「公告」按钮，不会与之混淆；已实测 ESC 可关闭该弹窗。
-_ANNOUNCEMENT_POPUP_TEXTS = ("资讯",)
+_ANNOUNCEMENT_POPUP_TEXTS = ("资讯", "推荐公告资讯", "公告资讯", "推荐资讯")
 # 公告弹窗 ESC 尝试次数上限：正常关闭 1-2 次即消失，反复命中说明关不掉
 _ANNOUNCEMENT_ESCAPE_LIMIT = 5
 # 游戏内忙碌态：内部下载与编译着色器的底部进度行（「正在下载： x/x」「正在编译
@@ -160,11 +163,17 @@ _WINDOW_LABEL = "鸣潮游戏窗口"
 _LOGIN_ROI: _tool_ocr.Box = (576, 324, 1344, 864)
 # 仅在登录页出现的文本，用于判定「已处于登录界面 / 登录成功」
 _LOGIN_PAGE_TEXTS = ("其他登录方式",)
-# 已登录主菜单判定文本（登录界面但无输入框：退出/公告/工具/账号/设置 + 登录状态）
-_LOGGED_IN_MENU_TEXTS = ("登录状态", "点击连接")
+# 1080p 文字框中心范围（左、上、右、下）。顶部账号栏和公告页签避开右下角系统浮层。
+_TITLE_ROI = (0, 0, 1920, 270)
+_CONNECT_ROI = (360, 450, 1560, 1060)
+_STATUS_ROI = (100, 0, 1820, 1000)
+_ANNOUNCEMENT_ROI = (180, 40, 1740, 390)
+_DIALOG_ROI = (400, 220, 1520, 870)
+_STARTUP_SPLASH_TEXTS = ("健康游戏忠告", "抵制不良游戏", "请在游戏前详阅", "适龄警告")
 
 # 掩码账号形如 123****5678，OCR 可能识别为半角、全角或混合星号。
 _MASKED_ACCOUNT = re.compile(r"\d{3}[*＊]+\d{4}")
+_MERGED_TITLE = re.compile(_MASKED_ACCOUNT.pattern + "进入游戏")
 _MASKED_SUFFIX = re.compile(r"\d+[*＊]+(\d{4})")
 
 
@@ -313,6 +322,18 @@ def _press_escape(hwnd: int, *, after_sleep: float = 1.5) -> None:
 # ── OCR 文本判定辅助 ─────────────────────────────────────────────────────
 
 
+def _normalized(items: list[_tool_ocr.OCRItem]) -> list[_tool_ocr.OCRItem]:
+    return [("".join(text.split()), box) for text, box in items]
+
+
+def _find_exact(
+    items: list[_tool_ocr.OCRItem], labels: tuple[str, ...], roi: _tool_ocr.Box
+) -> _tool_ocr.Box | None:
+    return next(
+        (box for text, box in _items_in_roi(items, roi) if text in labels), None
+    )
+
+
 def _find_text(
     items: list[_tool_ocr.OCRItem], keywords: tuple[str, ...]
 ) -> _tool_ocr.Box | None:
@@ -331,45 +352,28 @@ def _wait_ocr_text(
 ) -> _tool_ocr.Box | None:
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
-        box = _find_text(_read_texts(hwnd, roi), keywords)
+        items = _read_texts(hwnd, roi)
+        box = (
+            _find_exact(_normalized(items), keywords, roi)
+            if roi is not None
+            else _find_text(items, keywords)
+        )
         if box is not None:
             return box
         _pause(1)
     return None
 
 
+def _login_items(hwnd: int) -> list[_tool_ocr.OCRItem]:
+    return _items_in_roi(_normalized(_read_texts(hwnd, _LOGIN_ROI)), _LOGIN_ROI)
+
+
 def _on_login_page(hwnd: int) -> bool:
-    return _find_text(_read_texts(hwnd, _LOGIN_ROI), _LOGIN_PAGE_TEXTS) is not None
-
-
-def _on_logged_in_menu(hwnd: int) -> bool:
-    """已登录主菜单（登录界面但无输入框）：出现 登录状态/点击连接。"""
-    return _find_text(_read_texts(hwnd), _LOGGED_IN_MENU_TEXTS) is not None
+    return any(text in _LOGIN_PAGE_TEXTS for text, _ in _login_items(hwnd))
 
 
 def _find_confirm_logout_box(items: list[_tool_ocr.OCRItem]) -> _tool_ocr.Box | None:
-    """在 OCR 条目中定位弹窗中的「确认登出」按钮。
-
-    只认「登出」，不认裸「退出」——主菜单右侧有「退出」（退出游戏）按钮，
-    弹窗未打开时绝不能误点；弹窗说明文本「确认登出账号？」含问号需排除，
-    按钮文本恰为「确认登出」。
-    """
-    candidates = [(text, box) for text, box in items if "登出" in text]
-    if not candidates:
-        return None
-    # 精确等于按钮文本
-    for text, box in candidates:
-        if text == "确认登出":
-            logger.info("OK-WW 登出按钮精确命中「确认登出」")
-            return box
-    # 排除说明文本（含问号）后取含「登出」的候选，多个命中取最右（按钮在弹窗右侧）
-    filtered = [(t, b) for t, b in candidates if "？" not in t and "?" not in t]
-    if filtered:
-        text, box = max(filtered, key=lambda item: item[1][0] + item[1][2])
-        logger.info(f"OK-WW 登出按钮命中候选文本: {text}")
-        return box
-    logger.info(f"登出候选均为说明文本: {[t for t, _ in candidates]}")
-    return None
+    return _find_exact(_normalized(items), ("确认登出",), _DIALOG_ROI)
 
 
 def _post_logout(hwnd: int, on_log: Callable[[str], None]) -> None:
@@ -378,7 +382,7 @@ def _post_logout(hwnd: int, on_log: Callable[[str], None]) -> None:
     _click_point(hwnd, _FRAME_WIDTH // 2, _FRAME_HEIGHT // 2, after_sleep=2.5)
     deadline = time.monotonic() + 30
     while time.monotonic() < deadline:
-        if _find_text(_read_texts(hwnd, _LOGIN_ROI), ("登录",)) is not None:
+        if any(text == "登录" for text, _ in _login_items(hwnd)):
             on_log("识别到「登录」，登录输入框已弹出")
             return
         _pause(1)
@@ -425,20 +429,51 @@ def _find_busy_keyword(items: list[_tool_ocr.OCRItem]) -> str | None:
 
 
 def _find_title_enter_box(items: list[_tool_ocr.OCRItem]) -> _tool_ocr.Box | None:
-    """定位标题界面的「进入游戏」入口（重启后游戏会停在标题界面）。
+    """合并条目取右侧按钮区域，拆分条目要求同排左侧有账号。"""
+    bar = _items_in_roi(items, _TITLE_ROI)
+    for text, box in bar:
+        x, y, w, h = box
+        if _MERGED_TITLE.fullmatch(text):
+            # 右侧 40% 的中心位于原框 80% 处。
+            width = round(w * 0.4)
+            return x + w - width, y, width, h
+        if text == "进入游戏" and any(
+            _MASKED_ACCOUNT.fullmatch(label)
+            and ax + aw / 2 < x
+            and abs(ay + ah / 2 - (y + h / 2)) <= max(ah, h) / 2
+            for label, (ax, ay, aw, ah) in bar
+        ):
+            return box
+    return None
 
-    登录态标题顶部栏为「账号掩码 + 进入游戏」（OCR 可能合并成一条，如
-    ``130****6220进入游戏``，也可能拆开），以「画面中出现掩码账号」为标题
-    上下文判据，避免把调度台日志里的「进入游戏」字样误认成标题界面。
-    """
-    if not any(_MASKED_ACCOUNT.search(text) for text, _ in items):
-        return None
-    return _find_text(items, ("进入游戏",))
 
-
-def _has_restart_prompt(items: list[_tool_ocr.OCRItem]) -> bool:
-    """重启提示判定：只认高区分度短语「游戏即将重启」，避免误报与漏报。"""
-    return _find_text(items, _RESTART_PROMPT_TEXTS) is not None
+def _startup_state(
+    items: list[_tool_ocr.OCRItem], login_items: list[_tool_ocr.OCRItem]
+) -> tuple[str, _tool_ocr.Box | None]:
+    """只消费同一次截图的识别结果。遮挡层优先于其背后的入口。"""
+    if _find_text(items, _STARTUP_SPLASH_TEXTS) is not None:
+        return "unknown", None
+    dialog = _items_in_roi(items, _DIALOG_ROI)
+    if _find_text(dialog, _RESTART_PROMPT_TEXTS) is not None:
+        confirm = max(
+            (box for text, box in dialog if text == "确认"),
+            key=lambda box: box[0] + box[2] / 2,
+            default=None,
+        )
+        return ("restart", confirm) if confirm is not None else ("unknown", None)
+    busy = _find_busy_keyword(items)
+    if busy is not None:
+        return busy, None
+    if _find_exact(items, _ANNOUNCEMENT_POPUP_TEXTS, _ANNOUNCEMENT_ROI) is not None:
+        return "announcement", None
+    if _find_exact(login_items, _LOGIN_PAGE_TEXTS, _LOGIN_ROI) is not None:
+        return "login_page", None
+    if _find_exact(items, ("登录状态",), _STATUS_ROI) or _find_exact(
+        items, ("点击连接",), _CONNECT_ROI
+    ):
+        return "logged_in_menu", None
+    title = _find_title_enter_box(items)
+    return ("title", title) if title is not None else ("unknown", None)
 
 
 def _wait_game_restart(
@@ -480,31 +515,14 @@ def _wait_game_restart(
 
 def _wait_for_actionable_state(
     hwnd: int, on_log: Callable[[str], None], *, client_path: Path
-) -> int:
-    """等待进入可执行的登录态（登录页或已登录主菜单），返回（可能重启后的）窗口句柄。
-
-    游戏窗口刚出现时可能仍停在启动过渡帧（警告弹窗、加载条、游戏内更新、自动登录等），
-    此时登录页与主菜单两态都不命中。故按以下优先级处理过渡态：
-
-    - 命中任意态 → 返回，由调用方按对应态执行（登录页→选择登录，主菜单→登出）；
-    - 「更新完成，游戏即将重启」提示 → 点「确认」，等游戏自重启后换新窗口，
-      **继续留在本循环等待**（重启后还要经过启动画面/标题界面，提前返回会让
-      返回登录兜底的盲点点击落在标题画面上，把游戏点进主场景跳过切号）；
-    - 游戏内忙碌态（内部下载/编译着色器）→ 跳过静止卡死判定持续等待，
-      自该态首见起最多 ``_IN_GAME_BUSY_LIMIT_SECONDS``（防意外硬上限）；
-    - 公告弹窗（「资讯」页签特征）→ ESC 关闭后继续等待；
-    - 标题「进入游戏」界面（顶部栏含账号掩码）→ 点击进入游戏：已登录时游戏
-      直接进主场景，短等待内未出现登录态即交由返回登录流程兜底登出；
-    - 界面持续 ``_IN_GAME_STALL_SECONDS`` 无任何进展且仍非登录态 → 判卡死，交还调用方
-      走「ESC→终端→返回登录」兜底（覆盖已直接进入游戏主场景的情形）。
-
-    进度日志按约 5 条/轮询节流，避免向调度台频繁刷屏。
-    """
-    deadline = time.monotonic() + _IN_GAME_UPDATE_TIMEOUT
+) -> tuple[int, Literal["login_page", "logged_in_menu", "unknown"]]:
+    """等待连续两次独立采样确认可操作状态，超时交给游戏内返回登录流程。"""
     last_progress = time.monotonic()
+    deadline = last_progress + _IN_GAME_UPDATE_TIMEOUT
     last_sig: int | None = None
-    items_full: list[_tool_ocr.OCRItem] = []
-    on_login_page = False
+    last_ocr: float | None = None
+    pending: str | None = None
+    in_busy = False
     busy_seen: tuple[str, float] | None = None
     busy_switches = 0
     restart_count = 0
@@ -512,54 +530,42 @@ def _wait_for_actionable_state(
     title_clicked_at: float | None = None
     iter_count = 0
     while time.monotonic() < deadline:
+        _pause(0)
         frame = _capture_window(hwnd, activate=False)
         sig = _frame_signature(frame)
-        if sig != last_sig:
-            # 画面有变化才跑 OCR；帧哈希未变时沿用上次识别结果
-            items_full = _tool_ocr.ocr_image(frame)
-            on_login_page = (
-                _find_text(_tool_ocr.ocr_image(frame, _LOGIN_ROI), _LOGIN_PAGE_TEXTS)
-                is not None
-            )
+        now = time.monotonic()
+        changed = sig != last_sig
+        if changed:
             last_sig = sig
-            last_progress = time.monotonic()
-        if iter_count % _DIAGNOSTIC_DUMP_EVERY_POLLS == 0:
-            _dump_ocr_items(items_full)
-        maintenance_text = find_game_maintenance_text(text for text, _ in items_full)
-        if maintenance_text is not None:
-            raise GameMaintenanceDetected(maintenance_text)
-        if on_login_page or _find_text(items_full, _LOGGED_IN_MENU_TEXTS) is not None:
-            return hwnd
-        # 游戏内更新完成提示重启：点「确认」后游戏自行重启，换新窗口后继续在
-        # 本循环等待可执行登录态
-        if _has_restart_prompt(items_full):
-            confirm_box = _find_text(items_full, ("确认",))
-            if confirm_box is not None:
-                if restart_count >= _MAX_GAME_RESTARTS:
-                    on_log(
-                        "游戏重启次数超出预期，停止跟随重启，按未知状态走返回登录流程"
-                    )
-                    break
-                restart_count += 1
-                on_log("检测到「更新完成，游戏即将重启」提示，点击确认重启游戏...")
-                _click_box(hwnd, confirm_box, after_sleep=2)
-                hwnd = _wait_game_restart(hwnd, on_log, client_path=client_path)
-                # 新窗口从头走启动画面：重置判定基准并重新给足等待窗口
-                last_sig = None
-                items_full = []
-                on_login_page = False
-                busy_seen = None
-                busy_switches = 0
-                announcement_escapes = 0
-                title_clicked_at = None
-                last_progress = time.monotonic()
-                deadline = max(deadline, time.monotonic() + _IN_GAME_UPDATE_TIMEOUT)
-                continue
-        # 游戏内忙碌态：内部下载/编译着色器进行中，跳过静止卡死判定持续等待；
-        # 优先级高于公告弹窗（弹窗背后的下载条仍可见，此时不能误按 ESC）
-        busy_keyword = _find_busy_keyword(items_full)
-        if busy_keyword is not None:
-            now = time.monotonic()
+            last_progress = now
+        # 缓存只延续忙碌等待。复核和动作后的首帧即便签名相同也重新采样。
+        state = busy_seen[0] if in_busy and busy_seen else "unknown"
+        box = None
+        if (
+            changed
+            or pending
+            or last_ocr is None
+            or now - last_ocr >= _STARTUP_OCR_REFRESH_SECONDS
+        ):
+            items = _normalized(_tool_ocr.ocr_image(frame))
+            maintenance = find_game_maintenance_text(text for text, _ in items)
+            if maintenance is not None:
+                raise GameMaintenanceDetected(maintenance)
+            if iter_count % _DIAGNOSTIC_DUMP_EVERY_POLLS == 0 or pending:
+                _dump_ocr_items(items)
+            _pause(0)
+            login_items = _normalized(_tool_ocr.ocr_image(frame, _LOGIN_ROI))
+            state, box = _startup_state(items, login_items)
+            last_ocr = time.monotonic()
+
+        now = time.monotonic()
+        if now >= deadline:
+            break
+        if state in _IN_GAME_BUSY_TEXTS:
+            pending = None
+            title_clicked_at = None
+            in_busy = True
+            busy_keyword = state
             if busy_seen is None:
                 busy_seen = (busy_keyword, now)
                 deadline = max(deadline, now + _IN_GAME_BUSY_LIMIT_SECONDS)
@@ -590,52 +596,69 @@ def _wait_for_actionable_state(
             iter_count += 1
             _pause(_IN_GAME_POLL_INTERVAL)
             continue
-        busy_seen = None
-        # 公告弹窗：已实测 ESC 可关闭，关掉后继续等待登录态；但要设次数上限——
-        # 本分支在 stall 判定之前 continue，若 ESC 关不掉会绕过静止卡死保护
-        if _find_text(items_full, _ANNOUNCEMENT_POPUP_TEXTS) is not None:
-            announcement_escapes += 1
-            if announcement_escapes > _ANNOUNCEMENT_ESCAPE_LIMIT:
+        if in_busy:
+            # 刚离开忙碌态时重算静止超时，避免长忙碌后因单帧漏识别或黑屏过渡
+            # 立即触发卡死；保留 busy_seen 基准，防止交替漏读绕过忙碌硬上限。
+            in_busy = False
+            last_progress = now
+        if (
+            title_clicked_at is not None
+            and now - title_clicked_at >= _TITLE_FOLLOW_SECONDS
+        ):
+            break
+        if now - last_progress >= _IN_GAME_STALL_SECONDS:
+            break
+        if state == "unknown":
+            pending = None
+            if iter_count % 5 == 0:
+                on_log(
+                    "鸣潮仍在启动/游戏内更新或加载过渡帧中，等待进入登录页或已登录主菜单..."
+                )
+            iter_count += 1
+            _pause(_IN_GAME_POLL_INTERVAL)
+            continue
+        if pending != state:
+            pending = state
+            _pause(_VERIFY_INTERVAL)
+            continue
+
+        _pause(0)
+        pending = None
+        last_ocr = None
+        if state == "login_page" or state == "logged_in_menu":
+            return hwnd, state
+        if state == "restart" and box is not None:
+            if restart_count >= _MAX_GAME_RESTARTS:
+                on_log("游戏重启次数超出预期，停止跟随重启，按未知状态走返回登录流程")
+                break
+            restart_count += 1
+            on_log("检测到「更新完成，游戏即将重启」提示，点击确认重启游戏...")
+            _click_box(hwnd, box, after_sleep=2)
+            hwnd = _wait_game_restart(hwnd, on_log, client_path=client_path)
+            last_sig = None
+            busy_seen = None
+            busy_switches = 0
+            announcement_escapes = 0
+            title_clicked_at = None
+            last_progress = time.monotonic()
+            deadline = max(deadline, last_progress + _IN_GAME_UPDATE_TIMEOUT)
+        elif state == "announcement":
+            if announcement_escapes >= _ANNOUNCEMENT_ESCAPE_LIMIT:
                 on_log("公告弹窗多次 ESC 未能关闭，停止等待，按未知状态走返回登录流程")
                 break
+            announcement_escapes += 1
             on_log("检测到游戏内公告弹窗，按 ESC 关闭后继续等待...")
             _press_escape(hwnd)
             _pause(1)
-            continue
-        # 标题「进入游戏」界面：重启后必经。合并条目「130****6220进入游戏」中
-        # 按钮在右半段，偏右点击避开账号文本；已登录时点击后直接进主场景
-        title_box = _find_title_enter_box(items_full)
-        if title_box is not None:
-            # 只记首次点击时刻并自带上限：反复点击仍停在标题时停止，不让本分支
-            # 的 continue 绕过下面的标题超时判定
-            if title_clicked_at is None:
-                title_clicked_at = time.monotonic()
-            elif time.monotonic() - title_clicked_at >= _TITLE_FOLLOW_SECONDS:
-                on_log("标题「进入游戏」多次点击未推进，按未知状态走返回登录流程")
-                break
-            on_log("检测到标题「进入游戏」界面，点击进入游戏...")
-            x, y, width, height = title_box
-            _click_point(hwnd, x + round(width * 0.8), y + height // 2, after_sleep=3)
-            last_sig = None
             last_progress = time.monotonic()
-            continue
-        # 点「进入游戏」后既非登录页也非已登录主菜单（多半已进入主场景），
-        # 交由返回登录流程兜底登出，不再等满 30 分钟
-        if (
-            title_clicked_at is not None
-            and time.monotonic() - title_clicked_at >= _TITLE_FOLLOW_SECONDS
-        ):
-            break
-        if time.monotonic() - last_progress >= _IN_GAME_STALL_SECONDS:
-            break
-        if iter_count % 5 == 0:
-            on_log(
-                "鸣潮仍在启动/游戏内更新或加载过渡帧中，等待进入登录页或已登录主菜单..."
-            )
-        iter_count += 1
-        _pause(_IN_GAME_POLL_INTERVAL)
+        elif state == "title" and box is not None:
+            if title_clicked_at is None:
+                title_clicked_at = now
+            on_log("检测到标题「进入游戏」界面，点击进入游戏...")
+            _click_box(hwnd, box, after_sleep=3)
+            last_progress = time.monotonic()
     on_log("等待进入可执行登录态超时或长时间无进展，按未知状态走返回登录流程")
-    return hwnd
+    return hwnd, "unknown"
 
 
 def _switch_to_login(
@@ -645,12 +668,12 @@ def _switch_to_login(
 
     窗口可能在等待期间被游戏自重启替换，返回最新窗口句柄。
     """
-    hwnd = _wait_for_actionable_state(hwnd, on_log, client_path=client_path)
+    hwnd, state = _wait_for_actionable_state(hwnd, on_log, client_path=client_path)
 
-    if _on_login_page(hwnd):
+    if state == "login_page":
         on_log("已处于登录界面，跳过返回登录")
         return hwnd
-    if _on_logged_in_menu(hwnd):
+    if state == "logged_in_menu":
         _logout_from_menu(hwnd, on_log)
         if _on_login_page(hwnd):
             return hwnd
@@ -696,7 +719,7 @@ def _switch_to_login(
 
 def _detect_current_account(hwnd: int) -> str | None:
     """从登录页 OCR 掩码账号（如 123****5678）识别当前账号后 4 位。"""
-    for text, _ in _read_texts(hwnd):
+    for text, _ in sorted(_login_items(hwnd), key=lambda item: item[1][1]):
         match = _MASKED_SUFFIX.search(text)
         if match:
             return match.group(1)
@@ -711,7 +734,7 @@ def _expand_account_dropdown(hwnd: int) -> None:
     """
     found_masked = False
     for _ in range(3):
-        items = _read_texts(hwnd, _LOGIN_ROI)
+        items = _login_items(hwnd)
         masked = [box for text, box in items if _MASKED_ACCOUNT.search(text)]
         if len(masked) >= 2:
             return
@@ -728,7 +751,7 @@ def _expand_account_dropdown(hwnd: int) -> None:
 
 
 def _click_masked_account(hwnd: int, pattern: re.Pattern[str]) -> bool:
-    items = _read_texts(hwnd)
+    items = _login_items(hwnd)
     for text, box in items:
         if pattern.search(text):
             _click_box(hwnd, box, after_sleep=1)
@@ -746,9 +769,12 @@ def _wait_login_success(hwnd: int, *, timeout: int = 180) -> None:
         maintenance_text = find_game_maintenance_text(text for text, _ in items)
         if maintenance_text is not None:
             raise GameMaintenanceDetected(maintenance_text)
-        if (
-            _find_text(_tool_ocr.ocr_image(frame, _LOGIN_ROI), _LOGIN_PAGE_TEXTS)
-            is None
+        panel = _items_in_roi(
+            _normalized(_tool_ocr.ocr_image(frame, _LOGIN_ROI)), _LOGIN_ROI
+        )
+        if not any(
+            text in _LOGIN_PAGE_TEXTS or _MASKED_ACCOUNT.search(text)
+            for text, _ in panel
         ):
             absent_count += 1
             if absent_count >= 2:
@@ -783,8 +809,7 @@ def _select_and_login(hwnd: int, suffix: str, on_log: Callable[[str], None]) -> 
             on_log(f"账号选择失败，已重试 {max_retries} 次")
             raise RuntimeError(f"账号选择失败，已重试 {max_retries} 次")
     _pause(4)
-    items = _read_texts(hwnd, _LOGIN_ROI)
-    login_box = _find_text(items, ("登录",))
+    login_box = next((box for text, box in _login_items(hwnd) if text == "登录"), None)
     if login_box is not None:
         _click_box(hwnd, login_box, after_sleep=3)
     else:
