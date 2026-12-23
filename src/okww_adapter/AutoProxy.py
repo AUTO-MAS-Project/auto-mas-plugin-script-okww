@@ -91,6 +91,7 @@ from .tools.config_paths import (
 )
 from .tools.game_update import update_game_via_launcher
 from .tools.launcher_start import (
+    LauncherManualActionRequired,
     async_start_game_via_launcher,
     detect_game_maintenance_text,
     find_client_pids,
@@ -860,6 +861,9 @@ class AutoProxyTask(OkwwProxyWorker):
                         )
                     except Exception:
                         pass
+                    if isinstance(e, LauncherManualActionRequired):
+                        await self.cur_user_item.set_state(status="异常")
+                        break
                     if attempt < run_limit:
                         await self._push_dispatch_log(
                             f"游戏启动失败，将在稍后重试 ({attempt}/{run_limit})"

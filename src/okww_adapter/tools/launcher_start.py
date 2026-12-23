@@ -87,6 +87,10 @@ class _LaunchCancelled(Exception):
     """内部停止信号；取消不作为启动失败截图或重试。"""
 
 
+class LauncherManualActionRequired(RuntimeError):
+    """官方启动器需要用户手动确认（如更新资源选择弹窗或未知阻断弹窗），重试无意义。"""
+
+
 def _pause(seconds: float, stop_event: Event | None = None) -> None:
     if stop_event is None:
         time.sleep(seconds)
@@ -154,12 +158,20 @@ _ACTION_ROI: _tool_ocr.Box = (1240, 820, 1920, 1080)
 # 自更新弹窗居中，和右下角的游戏更新按钮分开识别。
 _SELF_UPDATE_ROI: _tool_ocr.Box = (600, 360, 1300, 750)
 _SELF_UPDATE_BUSY_TEXTS = ("资源下载中", "资源校验中", "资源解压中")
+# 居中确认弹窗区（避开左侧公告区与右下角动作区）：如鸣潮 4.0「更新游戏提醒」
+# （全量/精简资源选择）这类需要用户自行决策的弹窗，不代为点击，直接报错汇报。
+_MANUAL_POPUP_ROI: _tool_ocr.Box = (480, 240, 1440, 840)
+_MANUAL_POPUP_TITLES = ("更新游戏提醒",)
+_MANUAL_ACTION_GUIDANCE = "如果启动器已关闭，请重新打开官方启动器，完成更新后再运行"
 
 # 首次找到按钮的等待；点击「进入游戏」后等游戏起窗；点「更新」后等下载完成
 _FIND_BUTTON_TIMEOUT = 120
 _START_GAME_TIMEOUT = 300
-# 更新类等待上限：对齐 ok-nte「下载进行中动态续延」的思路放宽到 2 小时，
-# 该值仅为点击「更新」后尚未出现下载 UI 的兜底等待
+# 点击「更新」后等待进入下载/校验态的时限：进入忙碌态后仍会按
+# _UPDATE_ACTIVE_GRACE_SECONDS 动态续延至 _BUSY_WAIT_HARD_LIMIT_SECONDS；
+# 避免被未知弹窗完全遮挡时白等 2 小时。
+_UPDATE_START_TIMEOUT = 120
+# 自更新等等待上限
 _UPDATE_TIMEOUT = 7200
 # 启动器拉起后等其窗口创建的时限
 _LAUNCHER_WINDOW_TIMEOUT = 120
@@ -194,6 +206,9 @@ _UPDATE_CLICK_RETRY_SECONDS = 15.0
 _UPDATE_CLICK_RETRY_LIMIT = 3
 # 启动器首帧可能仍显示缓存的「进入游戏」，等待按钮连续稳定后再结束更新检查。
 _UPDATE_READY_STABLE_SECONDS = 10.0
+# 接近截止时间才首次进入就绪观察时，额外预留少量轮询余量，确保能完成跨过
+# _UPDATE_READY_STABLE_SECONDS 的最终采样。
+_UPDATE_READY_STABLE_POLL_BUFFER_SECONDS = 4.0
 # 非原子写盘期间不点击；持续不可读仍响亮失败，不能当作旧启动器跳过身份确认。
 _SELECTION_READ_RETRY_SECONDS = 6.0
 
@@ -684,7 +699,6 @@ def start_game_via_launcher(
         update_clicked = False
         last_update_click: float | None = None
         update_click_retries = 0
-        update_exhausted_logged = False
         # 点「更新」后是否确实进入过下载/校验解压态：作为「按钮被取代」的强证据，
         # 避免单帧 OCR 漏识别按钮就误判为点击被吞而重复点击
         update_went_busy = False
@@ -695,13 +709,14 @@ def start_game_via_launcher(
         last_download_progress = time.monotonic()
         busy_since: float | None = None
         ready_since: float | None = None
+        ready_deadline: float | None = None
         selection_unavailable_since: float | None = None
         self_update_hwnd: int | None = None
         self_update_clicked_at: float | None = None
         foreground_wait_since: float | None = None
         iter_count = 0
         deadline = time.monotonic() + _FIND_BUTTON_TIMEOUT
-        while time.monotonic() < deadline:
+        while time.monotonic() < max(deadline, ready_deadline or 0.0):
             _pause(0, stop_event)
             if (
                 not update_only
@@ -768,6 +783,7 @@ def start_game_via_launcher(
                 self_update_hwnd = hwnd
                 self_update_clicked_at = None
                 ready_since = None
+                ready_deadline = None
                 _pause(2, stop_event)
                 continue
 
@@ -804,6 +820,7 @@ def start_game_via_launcher(
                 read_wuthering_waves_launcher_selection(launcher_path)
             except LauncherSelectionReadError:
                 ready_since = None
+                ready_deadline = None
                 now = time.monotonic()
                 if selection_unavailable_since is None:
                     selection_unavailable_since = now
@@ -821,6 +838,7 @@ def start_game_via_launcher(
 
             if self_update_popup:
                 ready_since = None
+                ready_deadline = None
                 update_launcher_box = next(
                     (box for text, box in popup_items if text.strip() == "更新"), None
                 )
@@ -845,12 +863,34 @@ def start_game_via_launcher(
                 deadline = now + _FIND_BUTTON_TIMEOUT
                 on_log("官方启动器已恢复主界面，继续检查游戏更新...")
 
+            # 需用户自行决策的弹窗（如全量/精简更新选择）：不代为点击，立即
+            # 报错并留现场截图，交由用户前往官方启动器手动确认。
+            manual_popup_items = _items_in_roi(items, _MANUAL_POPUP_ROI)
+            manual_popup_title = next(
+                (
+                    text.strip()
+                    for text, _ in manual_popup_items
+                    if text.strip() in _MANUAL_POPUP_TITLES
+                ),
+                None,
+            )
+            if manual_popup_title is not None:
+                _write_diagnostic(
+                    f"\n状态：检测到需人工确认弹窗（{manual_popup_title}）\n"
+                )
+                _dump_ocr_items(items)
+                raise LauncherManualActionRequired(
+                    f"鸣潮官方启动器弹出「{manual_popup_title}」，"
+                    f"{_MANUAL_ACTION_GUIDANCE}"
+                )
+
             # 弹窗防护：「提示」类弹窗以遮罩覆盖启动器，此时按钮仍可被 OCR
             # 看到，但点击会落在遮罩上被吞掉：必须先点「确定」/「忽略」关掉
             # 弹窗，本轮不再处理按钮（对齐 ok-nte launcher_popup_close 的
             # 防护顺序；其余弹窗状态待实测后补充）
             if any(text.strip() == "提示" for text, _ in items):
                 ready_since = None
+                ready_deadline = None
                 popup_box = _find_text(items, ("确定",)) or _find_text(items, ("忽略",))
                 if popup_box is not None:
                     on_log("检测到启动器「提示」弹窗，点击关闭...")
@@ -862,12 +902,17 @@ def start_game_via_launcher(
                     last_start_click = None
                     start_click_exhausted_logged = False
                     _pause(1, stop_event)
-                    continue
+                else:
+                    # 未识别到关闭按钮时不得穿透遮罩用底层按钮判就绪或点击，
+                    # 保留原截止时间并可取消地等待下一帧。
+                    _pause(2, stop_event)
+                continue
 
             # 游戏下载/校验解压进行中：基于忙碌态动态续延等待，并以进度签名
             # 检测卡死（校验解压阶段进度行为「过程不消耗流量 88.08%」）
             if _find_busy_box(action_items) is not None:
                 ready_since = None
+                ready_deadline = None
                 if update_clicked:
                     update_went_busy = True
                 if busy_since is None:
@@ -907,6 +952,15 @@ def start_game_via_launcher(
             if update_only and start_box is not None:
                 if ready_since is None:
                     ready_since = now
+                    # 接近原截止时间才首次识别到就绪时，仅给这一次稳定观察留够
+                    # 采样窗口；原 deadline 不改写，失去就绪态后立即清空，防止靠
+                    # 闪烁无限续时。
+                    if now < deadline:
+                        ready_deadline = (
+                            now
+                            + _UPDATE_READY_STABLE_SECONDS
+                            + _UPDATE_READY_STABLE_POLL_BUFFER_SECONDS
+                        )
                     on_log("启动器显示可进入游戏，正在等待更新检查状态稳定...")
                 elif now - ready_since >= _UPDATE_READY_STABLE_SECONDS:
                     _write_diagnostic("\n状态：官方启动器已确认游戏可启动\n")
@@ -915,7 +969,11 @@ def start_game_via_launcher(
                     return None
                 _pause(2, stop_event)
                 continue
+            had_ready_grace = ready_deadline is not None
             ready_since = None
+            ready_deadline = None
+            if had_ready_grace and now >= deadline:
+                break
             if start_box is not None and update_clicked:
                 # 「进入游戏」出现即更新流程已结束（无论更新是否真正执行过）：
                 # 清理更新标记，避免残留污染超时报错文案与补点日志措辞
@@ -924,7 +982,6 @@ def start_game_via_launcher(
                 update_button_gone = False
                 update_went_busy = False
                 update_click_retries = 0
-                update_exhausted_logged = False
             if update_clicked and update_went_busy and update_box is None:
                 # 必须「进入过下载态」才算按钮被真正取代，单帧漏识别不算
                 update_button_gone = True
@@ -936,7 +993,6 @@ def start_game_via_launcher(
                 update_button_gone = False
                 update_went_busy = False
                 update_click_retries = 0
-                update_exhausted_logged = False
             if start_box is not None and start_clicks >= _START_CLICK_LIMIT:
                 if not start_click_exhausted_logged:
                     start_click_exhausted_logged = True
@@ -964,11 +1020,11 @@ def start_game_via_launcher(
                 last_start_click = now
                 deadline = max(deadline, now + _START_GAME_TIMEOUT)
             elif update_box is not None and not update_clicked:
-                on_log("检测到启动器「更新」按钮，正在更新游戏，等待时间将延长...")
+                on_log("检测到启动器「更新」按钮，正在点击并等待进入下载状态...")
                 _click_box(hwnd, update_box, after_sleep=3, stop_event=stop_event)
                 update_clicked = True
                 last_update_click = now
-                deadline = max(deadline, now + _UPDATE_TIMEOUT)
+                deadline = now + _UPDATE_START_TIMEOUT
             elif (
                 update_box is not None
                 and update_clicked
@@ -978,17 +1034,20 @@ def start_game_via_launcher(
                 and now - last_update_click >= _UPDATE_CLICK_RETRY_SECONDS
             ):
                 # 点击「更新」后按钮长时间停留原状（未被下载/进度 UI 取代）：
-                # 判定点击被吞，按间隔补点
+                # 判定点击被吞，按间隔补点；补点耗尽仍未进下载态直接报错，
+                # 避免被未知弹窗遮挡后白等 2 小时。
                 if update_click_retries < _UPDATE_CLICK_RETRY_LIMIT:
                     on_log("「更新」点击未生效，补点一次...")
                     _click_box(hwnd, update_box, after_sleep=3, stop_event=stop_event)
                     update_click_retries += 1
                     last_update_click = now
-                elif not update_exhausted_logged:
-                    update_exhausted_logged = True
-                    on_log(
-                        f"「更新」已补点 {_UPDATE_CLICK_RETRY_LIMIT} 次仍未生效，"
-                        "停止补点并继续等待（可能被遮挡或启动器异常）"
+                else:
+                    _write_diagnostic("\n状态：点击「更新」补点耗尽仍未进入下载态\n")
+                    _dump_ocr_items(items)
+                    raise LauncherManualActionRequired(
+                        f"点击启动器「更新」并补点 {_UPDATE_CLICK_RETRY_LIMIT} 次后仍未开始下载"
+                        "（可能存在需要人工确认的弹窗或启动器异常），"
+                        f"{_MANUAL_ACTION_GUIDANCE}"
                     )
             if iter_count % 5 == 0:
                 sample = (
@@ -1013,6 +1072,12 @@ def start_game_via_launcher(
         ):
             on_log("已检测到鸣潮游戏窗口")
             return int(win32process.GetWindowThreadProcessId(game_hwnd)[1])
+        if update_clicked and not update_went_busy:
+            raise LauncherManualActionRequired(
+                "点击启动器「更新」后长时间未进入下载状态"
+                "（可能存在需要人工确认的弹窗或启动器异常），"
+                f"{_MANUAL_ACTION_GUIDANCE}"
+            )
         raise RuntimeError(
             (
                 "等待鸣潮启动器确认更新完成超时"
