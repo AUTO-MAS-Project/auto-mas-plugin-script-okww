@@ -56,6 +56,24 @@ LEGACY_ASSETS = (
 LOCALES = ("zh-CN", "zh-TW", "en-US", "ja-JP", "de-DE", "sv-SE")
 
 
+@pytest.mark.parametrize(
+    ("task_name", "task_index", "label"),
+    [
+        ("", 0, "未知"),
+        ("", 1, "日常"),
+        ("MultiAccountConfigTask", 1, "原生多账号配置"),
+        ("CustomTask", 1, "自定义任务"),
+    ],
+)
+def test_user_task_tags(task_name, task_index, label):
+    user = OkwwUserConfig()
+    user.data.last_task_name = task_name
+    user.data.last_task_index = task_index
+
+    tags = user.compute_tags()
+    assert [tag.text for tag in tags[:2]] == ["上次：未运行", f"任务：{label}"]
+
+
 def test_panel_javascript():
     js_files = sorted(UI.glob("*.js"))
     assert [p.name for p in js_files] == sorted(f"{page}.js" for page in PAGES)
