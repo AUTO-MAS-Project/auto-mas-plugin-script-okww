@@ -169,6 +169,7 @@ _CONNECT_ROI = (360, 450, 1560, 1060)
 _STATUS_ROI = (100, 0, 1820, 1000)
 _ANNOUNCEMENT_ROI = (180, 40, 1740, 390)
 _DIALOG_ROI = (400, 220, 1520, 870)
+_BUSY_ROI = (180, 760, 1740, 1060)
 _STARTUP_SPLASH_TEXTS = ("健康游戏忠告", "抵制不良游戏", "请在游戏前详阅", "适龄警告")
 
 # 掩码账号形如 123****5678，OCR 可能识别为半角、全角或混合星号。
@@ -420,10 +421,12 @@ def _frame_signature(frame: np.ndarray) -> int:
 
 
 def _find_busy_keyword(items: list[_tool_ocr.OCRItem]) -> str | None:
-    """识别游戏内忙碌态（内部下载/编译着色器）的关键词；未识别返回 None。"""
-    for text, _ in items:
+    """识别底部进度区的游戏内忙碌态，排除边缘调度台日志里的同词干扰。"""
+    for text, _ in _items_in_roi(items, _BUSY_ROI):
+        if "」" in text:
+            continue
         for keyword in _IN_GAME_BUSY_TEXTS:
-            if keyword in text:
+            if text.startswith(keyword):
                 return keyword
     return None
 

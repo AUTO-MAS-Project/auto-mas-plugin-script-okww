@@ -205,6 +205,21 @@ def test_alternating_busy_and_unknown_still_hits_hard_limit(replay, monkeypatch)
     assert run.now == pytest.approx(12.0)
 
 
+def test_console_busy_log_does_not_block_login_while_bottom_progress_still_waits(
+    replay,
+):
+    # 边缘及底栏位置出现调度台自身日志时不得压住真实登录页；底部真实下载进度仍优先等待。
+    top_log = ("游戏内「正在下载」进行中，等待完成...", (200, 80, 500, 30))
+    bottom_log = ("检测到游戏内「正在下载」，将持续等待...", _MENU[1])
+    real_busy = ("正在下载：1/3", _MENU[1])
+    run = replay(
+        [[real_busy, _LOGIN], [top_log, bottom_log, _LOGIN], [top_log, _LOGIN]]
+    )
+    assert wait() == (1, "login_page")
+    assert len(run.captures) == 3
+    assert not run.escapes
+
+
 def test_confirmation_checks_maintenance_before_click(replay):
     run = replay([[_TITLE], [_TITLE, ("服务器未开放", _MENU[1])]], static=True)
     with pytest.raises(switch.GameMaintenanceDetected):
