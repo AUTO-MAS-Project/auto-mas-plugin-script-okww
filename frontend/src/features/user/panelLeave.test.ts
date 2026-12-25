@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test, { type TestContext } from 'node:test'
 import { effectScope, ref } from 'vue'
-import type { PluginPanelChange, PluginPanelContext, PluginPanelFields, PluginPanelLeaveGuard } from '@auto-mas/host'
+import type { PluginPanelChange, PluginPanelContext, PluginPanelFields, PluginPanelLeaveGuard, PluginPanelValue } from '@auto-mas/host'
 import { usePanelSaves } from '../../shared/panelLeave.ts'
 import { useStartupArguments } from './useStartupArguments.ts'
 import { useTaskConfigStore } from './useTaskConfigStore.ts'
@@ -85,7 +85,7 @@ test('A -> B -> A supersedes B while its startup argument validation is pending'
     configRevision: ref(0),
     values: ref({ task: task }),
     saveConfig: t.mock.fn(async (changes: PluginPanelChange[]) => {
-      for (const { field, value } of changes) task[field] = value
+      for (const { field, value } of changes) task[field] = value as PluginPanelValue
       return { ok: true }
     }),
   }
