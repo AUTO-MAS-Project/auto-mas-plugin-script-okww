@@ -246,9 +246,22 @@ def test_action_limits_and_pending_timeout(replay, monkeypatch):
     assert wait() == (1 + switch._MAX_GAME_RESTARTS, "unknown")
     assert len(run.clicks) == switch._MAX_GAME_RESTARTS
     monkeypatch.setattr(switch, "_TITLE_FOLLOW_SECONDS", 4)
-    run = replay([[_TITLE], [_TITLE], [_LOGIN], [_MENU], [_LOGIN]], static=True)
+    run = replay([[_TITLE], [_TITLE], [_TITLE], [_NEWS], [_TITLE]], static=True)
     assert wait() == (1, "unknown")
     assert len(run.clicks) == 1 and run.now < 6
+
+
+def test_title_follow_timeout_still_accepts_actionable_login_state(replay, monkeypatch):
+    monkeypatch.setattr(switch, "_TITLE_FOLLOW_SECONDS", 3.5)
+    # 点击标题（0.6s）后 3.6s 首次命中登录页、复核跨过 3.5s 期限，以及 6.6s 才首次出现主菜单均应直接返回。
+    run = replay([[_TITLE], [_TITLE], [_LOGIN], [_LOGIN]], static=True)
+    assert wait() == (1, "login_page")
+    assert len(run.clicks) == 1
+    assert run.now == pytest.approx(4.2)
+    run = replay([[_TITLE], [_TITLE], [], [_MENU], [_MENU]])
+    assert wait() == (1, "logged_in_menu")
+    assert len(run.clicks) == 1
+    assert run.now == pytest.approx(7.2)
 
 
 @pytest.mark.parametrize("limit", ["_IN_GAME_STALL_SECONDS", "_IN_GAME_UPDATE_TIMEOUT"])

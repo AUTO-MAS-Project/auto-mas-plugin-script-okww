@@ -605,7 +605,8 @@ def _wait_for_actionable_state(
             in_busy = False
             last_progress = now
         if (
-            title_clicked_at is not None
+            state not in ("login_page", "logged_in_menu")
+            and title_clicked_at is not None
             and now - title_clicked_at >= _TITLE_FOLLOW_SECONDS
         ):
             break
