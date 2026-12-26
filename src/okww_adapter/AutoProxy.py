@@ -306,11 +306,15 @@ class AutoProxyTask(OkwwProxyWorker):
                 # 这几条链同时失效
                 client_exe = Path(client_path)
                 if not client_exe.is_file():
-                    return "所选鸣潮客户端程序不存在，请重新选择"
+                    return (
+                        "所选鸣潮客户端程序不存在，请在游戏管理中重新选择鸣潮客户端"
+                        rf"（Client\Binaries\Win64\{_WUWA_CLIENT_PROCESS}）"
+                    )
                 if client_exe.name != _WUWA_CLIENT_PROCESS:
                     return (
-                        f"所选程序不是鸣潮客户端（应为 {_WUWA_CLIENT_PROCESS}），"
-                        "请重新选择"
+                        "所选程序不是鸣潮客户端，请在游戏管理中将可执行程序改为"
+                        rf"鸣潮客户端（Client\Binaries\Win64\{_WUWA_CLIENT_PROCESS}），"
+                        "官方启动器 launcher.exe 填在启动器栏"
                     )
                 self.game_process_path = client_exe
             # 启动器失效时按注册表登记找回（官方启动器自己写的安装根）。
