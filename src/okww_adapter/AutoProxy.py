@@ -201,7 +201,7 @@ def _configure_okww_launcher(script_root_path: Path) -> None:
     if not isinstance(app_config, dict):
         raise ValueError("OK-WW app.json 格式错误")
     if launcher_path(script_root_path).suffix == ".cmd":
-        # 便携包没有安装版的自启动和自动更新设置，保留原始元数据。
+        # CMD 入口不经过 EXE 启动器，保留原始元数据。
         return
 
     changed = False

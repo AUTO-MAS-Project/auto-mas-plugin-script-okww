@@ -8,7 +8,7 @@ APP_JSON = "data/apps/ok-ww/app.json"
 
 
 def launcher_path(root: Path) -> Path:
-    """混合目录沿用安装版，便携包只认官方启动脚本。"""
+    """两个入口并存时优先用 EXE，缺少 EXE 时才选包内的启动脚本。"""
     exe = root / "ok-ww.exe"
     portable = root / "ok-ww.cmd"
     return portable if not exe.is_file() and portable.is_file() else exe
