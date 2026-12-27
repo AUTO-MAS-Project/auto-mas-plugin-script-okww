@@ -85,6 +85,78 @@ async def proxy_runtime(tmp_path, monkeypatch, request):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("profile", ["China", "Global"])
+async def test_portable_root_can_be_saved_but_still_needs_app_metadata(
+    tmp_path, profile
+):
+    root = tmp_path / f"ok-ww {profile}"
+    root.mkdir()
+    (root / "ok-ww.cmd").touch()
+    data = {"info": {"root_path": str(root)}}
+    config = OkwwConfig()
+    await config.activate()
+    with pytest.raises(ValueError, match="app.json"):
+        config.validate_update(data)
+    app = root / "data/apps/ok-ww/app.json"
+    app.parent.mkdir(parents=True)
+    app.write_text(
+        json.dumps({"current_profile": profile, "current_version": "v3.8.18"})
+    )
+    await config.update(config.validate_update(data))
+    assert config.info.root_path == root
+    (root / "ok-ww.cmd").rename(root / "ok-ww-updater.cmd")
+    await config.update(config.validate_update({"info": {"name": "离线托管"}}))
+    assert config.info.name == "离线托管" and config.info.root_path == root
+    with pytest.raises(ValueError, match="ok-ww.cmd"):
+        OkwwConfig().validate_update(data)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("proxy_runtime", [("A",)], indirect=True)
+@pytest.mark.parametrize(
+    "mode,task", [("NONE", "DailyTask"), ("OKWW", "MultiAccountConfigTask")]
+)
+async def test_portable_run_tracks_worker_and_preserves_metadata(
+    proxy_runtime, mode, task, monkeypatch
+):
+    expander, native = proxy_runtime
+    config = expander.script_config
+    root = config.info.root_path
+    (root / "ok-ww.exe").rename(root / "ok-ww.cmd")
+    if mode == "OKWW":
+        (root / "ok-ww-updater.cmd").touch()
+    app = root / "data/apps/ok-ww/app.json"
+    original = b'{"current_version":"v3.8.18","auto_start":false,"extra":42}'
+    app.write_bytes(original)
+    config.game_options.account_switch_method = mode
+    await config.commit()
+    calls = []
+
+    async def launch(self, program, *args, **kwargs):
+        calls.append((program, args, kwargs))
+        if mode == "OKWW":
+            (native / "MultiAccountResults.json").write_text(
+                '{"A":{"status":"success"}}'
+            )
+        write_success_log(native)
+
+    monkeypatch.setattr(AutoProxy.ProcessManager, "open_process", launch)
+    await asyncio.wait_for(expander.run(), timeout=10)
+    assert expander.error is None
+    assert [u.status for u in expander.script_info.users.values()] == ["完成"]
+    [(program, args, options)] = calls
+    assert program.name.lower() == "cmd.exe"
+    assert options["cwd"] == root
+    assert args[-4:] == (r".\ok-ww.cmd", "-t", task, "-e")
+    assert options["target_process"].exe == str(
+        root / "data/apps/ok-ww/python/pythonw.exe"
+    )
+    assert "便携" in expander.script_info.log and "手动更新" in expander.script_info.log
+    assert ("ok-ww-updater.cmd" in expander.script_info.log) == (mode == "OKWW")
+    assert app.read_bytes() == original
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("custom", [True, False])
 async def test_batch_retries_unfinished_and_restores_files(
     proxy_runtime, monkeypatch, custom
@@ -267,6 +339,7 @@ def test_other_instance_recovers_interrupted_snapshot(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("launcher", ["ok-ww.exe", "ok-ww.cmd"])
 @pytest.mark.parametrize(
     ("mode", "intent", "saved"),
     [
@@ -278,7 +351,7 @@ def test_other_instance_recovers_interrupted_snapshot(
     ],
 )
 async def test_gui_changes_saved_only_on_request(
-    tmp_path, monkeypatch, mode, intent, saved
+    tmp_path, monkeypatch, mode, intent, saved, launcher
 ):
     from auto_mas_core.host.utils import ProcessManager
 
@@ -289,8 +362,11 @@ async def test_gui_changes_saved_only_on_request(
     install = tmp_path / "install"
     native = install / "data/apps/ok-ww/working/configs"
     native.mkdir(parents=True)
-    (install / "ok-ww.exe").touch()
-    (native.parents[1] / "app.json").write_text('{"current_version":"v3.8.4"}')
+    (install / launcher).touch()
+    app = native.parents[1] / "app.json"
+    app.write_text('{"current_version":"v3.8.4"}')
+    if launcher == "ok-ww.exe":
+        (install / "ok-ww.cmd").touch()
     echo = native / "FarmEchoTask.json"
     before = b'{"Repeat Farm Count":100}'
     echo.write_bytes(before)
@@ -328,7 +404,16 @@ async def test_gui_changes_saved_only_on_request(
     opened = asyncio.Event()
     shown = []
 
-    async def open_gui(*args, **kwargs):
+    async def open_gui(self, program, *args, **kwargs):
+        if launcher == "ok-ww.cmd":
+            assert program.name.lower() == "cmd.exe"
+            assert args[-1] == r".\ok-ww.cmd"
+            assert kwargs["cwd"] == install
+            assert kwargs["target_process"].exe == str(
+                install / "data/apps/ok-ww/python/pythonw.exe"
+            )
+        else:
+            assert program == install / "ok-ww.exe"
         shown.append(json.loads(echo.read_bytes())["Repeat Farm Count"])
         echo.write_text('{"Repeat Farm Count":9}', encoding="utf8")
         (native / "gui.cfg").write_bytes(b"updated")
@@ -344,6 +429,9 @@ async def test_gui_changes_saved_only_on_request(
         await expander.stop()
     assert expander.error is None
     assert shown == [100 if mode == "ScriptView" else 7]
+    assert ("update_method" in json.loads(app.read_bytes())) == (
+        launcher == "ok-ww.exe"
+    )
     assert (native / "gui.cfg").exists() == saved
     assert config.users[uid].task.farm_echo_config["Repeat Farm Count"] == (
         9 if saved else 7

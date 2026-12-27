@@ -1,17 +1,27 @@
-"""从 Windows 卸载记录识别已安装的 ok-ww。"""
+"""校验 ok-ww 安装目录、便携包目录，并从 Windows 卸载记录查找安装版。"""
 
 import os
 import re
 from pathlib import Path
 
+APP_JSON = "data/apps/ok-ww/app.json"
 
-def validate_root(root: Path) -> None:
-    if not all(
-        (root / name).is_file() for name in ("ok-ww.exe", "data/apps/ok-ww/app.json")
-    ):
+
+def launcher_path(root: Path) -> Path:
+    """混合目录沿用安装版，便携包只认官方启动脚本。"""
+    exe = root / "ok-ww.exe"
+    portable = root / "ok-ww.cmd"
+    return portable if not exe.is_file() and portable.is_file() else exe
+
+
+def validate_root(root: Path) -> Path:
+    launcher = launcher_path(root)
+    if not launcher.is_file() or not (root / APP_JSON).is_file():
         raise ValueError(
-            "请选择同时包含 ok-ww.exe 和 data/apps/ok-ww/app.json 的安装目录"
+            "请选择有效的 OK-WW 脚本路径，目录中需有 ok-ww.exe 或 ok-ww.cmd，"
+            "并包含 data/apps/ok-ww/app.json"
         )
+    return launcher
 
 
 def _candidate_roots(value: str):

@@ -273,7 +273,7 @@
   "plugins.okww_adapter.panel.core.edit.okwwSwitchOff": "不切换",
   "plugins.okww_adapter.panel.core.edit.okwwSwitchOffHint": "保持游戏当前登录的账号，仅运行任务。",
   "plugins.okww_adapter.panel.core.edit.pickDirectory": "选择目录",
-  "plugins.okww_adapter.panel.core.edit.pickDirectoryHoldingOk2": "请选择 ok-ww.exe 所在目录",
+  "plugins.okww_adapter.panel.core.edit.pickDirectoryHoldingOk2": "请选择 ok-ww.exe 或 ok-ww.cmd 所在目录",
   "plugins.okww_adapter.panel.core.edit.pickImportPath": "选择导入路径",
   "plugins.okww_adapter.panel.core.edit.pickResource": "请选择资源",
   "plugins.okww_adapter.panel.core.edit.severalUsablePathsWere": "检测到多个可用路径，请选择当前脚本使用的路径",

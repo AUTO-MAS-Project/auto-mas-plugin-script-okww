@@ -69,6 +69,7 @@ from auto_mas_core.host.utils import io as _utils_io
 from okww_adapter.tools import wuthering_waves as _service_wuthering_waves
 
 from . import push_log as _push_log
+from .discovery import APP_JSON, launcher_path, validate_root
 from .history import FailureReplay, save_batch_history, save_history
 from .proxy_worker import OkwwProxyWorker
 from .tools.account_switch import async_switch_account
@@ -83,9 +84,8 @@ from .tools.batch_logs import (
     NativeSwitchUnsupportedError,
 )
 from .tools.config_paths import (
-    _OKWW_REL_APP_JSON,
     _OKWW_REL_CONFIG_DIR,
-    _OKWW_REL_EXE,
+    _OKWW_REL_PYTHONW,
     _okww_config_base,
     _okww_mas_config_dir,
 )
@@ -100,7 +100,7 @@ from .tools.launcher_start import (
     has_launcher_window,
 )
 from .tools.maintenance import GameMaintenanceDetected
-from .tools.startup import start_okww
+from .tools.startup import start_okww, validate_portable_arguments, worker_target
 from .tools.task_logs import find_task_failure
 
 logger = get_logger("OK-WW 自动代理")
@@ -150,10 +150,7 @@ _OKWW_BATCH_LOG_SIGNS = {
 }
 
 # ok-ww 项目结构固定相对路径（从 RootPath 派生，不依赖用户存储值）
-# ⚠️ 与前端 OkwwScriptEdit.vue 的 OKWW_EXE_NAME 保持同步，改这里时需同步改前端
 _OKWW_REL_LOG_FILE = "data/apps/ok-ww/working/logs/ok-script.log"
-_OKWW_REL_PYTHONW = "data/apps/ok-ww/python/pythonw.exe"
-_OKWW_TRACK_PROCESS_NAME = "pythonw.exe"
 _OKWW_UPDATE_METHOD = "AUTO_UPDATE"
 _OKWW_LOG_TIME_START = 1
 _OKWW_LOG_TIME_END = 23
@@ -194,7 +191,7 @@ def _configure_okww_launcher(script_root_path: Path) -> None:
     时选择的更新渠道（``current_profile`` 由 ok-ww 安装包决定，与游戏区服
     无关，MAS 不接管）。
     """
-    app_json_path = script_root_path / _OKWW_REL_APP_JSON
+    app_json_path = script_root_path / APP_JSON
     if not app_json_path.is_file():
         return
 
@@ -203,6 +200,9 @@ def _configure_okww_launcher(script_root_path: Path) -> None:
     )
     if not isinstance(app_config, dict):
         raise ValueError("OK-WW app.json 格式错误")
+    if launcher_path(script_root_path).suffix == ".cmd":
+        # 便携包没有安装版的自启动和自动更新设置，保留原始元数据。
+        return
 
     changed = False
     if app_config.get("auto_start") is not True:
@@ -266,12 +266,14 @@ class AutoProxyTask(OkwwProxyWorker):
         root = self.script_config.info.root_path
         if root is None or not root.is_dir():
             return "请设置ok-ww脚本路径"
-        if not (root / _OKWW_REL_EXE).is_file():
-            return "请设置ok-ww脚本路径"
-        if not (root / _OKWW_REL_APP_JSON).is_file():
-            return "请设置ok-ww脚本路径"
         try:
-            self._build_run_arguments()
+            launcher = validate_root(root)
+        except ValueError as error:
+            return str(error)
+        try:
+            args = self._build_run_arguments()
+            if launcher.suffix == ".cmd":
+                validate_portable_arguments(args)
         except ValueError as error:
             return f"OK-WW 启动参数错误：{error}"
         if reason := self.expander.daily_limit_skip_reason(self.cur_user_config):
@@ -423,13 +425,8 @@ class AutoProxyTask(OkwwProxyWorker):
         if script_root_path is None:
             raise ValueError("RootPath未配置，请检查路径设置")
         self.script_root_path = script_root_path
-        self.script_exe_path = self.script_root_path / _OKWW_REL_EXE
-
-        self.script_target_process_info = ProcessInfo(
-            name=_OKWW_TRACK_PROCESS_NAME,
-            exe=str(self.script_root_path / _OKWW_REL_PYTHONW),
-            cmdline=None,
-        )
+        self.script_exe_path = launcher_path(self.script_root_path)
+        self.script_target_process_info = worker_target(self.script_root_path)
 
         self.script_log_path = self.script_root_path / _OKWW_REL_LOG_FILE
 
@@ -1379,9 +1376,11 @@ class AutoProxyTask(OkwwProxyWorker):
                 logger.opt(exception=True).warning(
                     f"通过进程管理器中止 OK-WW 进程失败: {e}"
                 )
-        if self.script_exe_path is not None:
+        # 便携版的命令解释器只由本任务持有的进程句柄负责，不按路径结束它。
+        launcher = self.script_exe_path
+        if launcher is not None and launcher.suffix == ".exe":
             try:
-                if not await process.kill_process(self.script_exe_path):
+                if not await process.kill_process(launcher):
                     logger.warning("未能完整清理 OK-WW 主进程，将复核退出状态")
             except Exception as e:
                 logger.opt(exception=True).warning(f"中止 OK-WW 主进程失败: {e}")
@@ -1395,8 +1394,8 @@ class AutoProxyTask(OkwwProxyWorker):
 
         # 清理返回成功也可能仍有残留；管理器丢失句柄时仍须按路径复核。
         paths = []
-        if self.script_exe_path is not None:
-            paths.append(self.script_exe_path)
+        if launcher is not None and launcher.suffix == ".exe":
+            paths.append(launcher)
         if self.script_root_path is not None:
             paths.append(self.script_root_path / _OKWW_REL_PYTHONW)
         stopped = True

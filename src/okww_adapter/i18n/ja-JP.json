@@ -273,7 +273,7 @@
   "plugins.okww_adapter.panel.core.edit.okwwSwitchOff": "切り替えない",
   "plugins.okww_adapter.panel.core.edit.okwwSwitchOffHint": "ゲームで現在ログイン中のアカウントでタスクを実行します。",
   "plugins.okww_adapter.panel.core.edit.pickDirectory": "フォルダーを選択",
-  "plugins.okww_adapter.panel.core.edit.pickDirectoryHoldingOk2": "ok-ww.exe があるフォルダーを選択してください",
+  "plugins.okww_adapter.panel.core.edit.pickDirectoryHoldingOk2": "ok-ww.exe または ok-ww.cmd があるフォルダーを選択してください",
   "plugins.okww_adapter.panel.core.edit.pickImportPath": "インポート元のパスを選択",
   "plugins.okww_adapter.panel.core.edit.pickResource": "リソースを選択してください",
   "plugins.okww_adapter.panel.core.edit.severalUsablePathsWere": "使用できるパスが複数見つかりました。このスクリプトで使うものを選んでください",
