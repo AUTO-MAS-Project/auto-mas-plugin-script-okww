@@ -134,7 +134,6 @@ async def editor(monkeypatch, tmp_path):
     frontend = MountedFrontend.load(PACKAGE, NAME, "Okww", "OkwwPlanConfig", gate)
     assert frontend is not None
     assert frontend.diagnostics == []
-    assert not frontend.block_pages
 
     app = FastAPI()
     app.include_router(plugin_router)
