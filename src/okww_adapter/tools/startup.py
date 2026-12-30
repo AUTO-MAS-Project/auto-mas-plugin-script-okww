@@ -1,5 +1,6 @@
-"""等待 OK-WW 启动器完成自更新，再接管工作进程。"""
+"""从 OK-WW 安装版或便携包启动并接管工作进程。"""
 
+import os
 import time
 from collections.abc import Awaitable, Callable
 from pathlib import Path
@@ -16,6 +17,35 @@ from .batch_logs import (
     NativeSwitchUnsupportedError,
     native_switch_unsupported,
 )
+from .config_paths import _OKWW_REL_PYTHONW
+
+
+def worker_target(root: Path) -> ProcessInfo:
+    return ProcessInfo(name="pythonw.exe", exe=str(root / _OKWW_REL_PYTHONW))
+
+
+def validate_portable_arguments(args: list[str]) -> None:
+    # 官方批处理用 %* 转发参数，不能把自定义参数当作 cmd 指令或环境变量展开。
+    if any(char in arg for arg in args for char in '\x00\r\n"&|<>^%!()'):
+        raise ValueError("OK-WW 便携版的启动参数不能包含命令行特殊字符")
+
+
+async def open_portable(
+    manager: ProcessManager, program: Path, args: list[str], target: ProcessInfo
+) -> None:
+    validate_portable_arguments(args)
+    # 只在选定目录运行固定入口。官方脚本启动 pythonw 后立即退出，设置与托管
+    # 都要等待本次启动的工作进程，不能把 cmd 的退出当成会话结束。
+    await manager.open_process(
+        Path(os.environ.get("SystemRoot", "C:/Windows")) / "System32/cmd.exe",
+        "/d",
+        "/v:off",
+        "/c",
+        r".\ok-ww.cmd",
+        *args,
+        cwd=program.parent,
+        target_process=target,
+    )
 
 
 async def start_okww(
@@ -35,7 +65,7 @@ async def start_okww(
 
     Args:
         manager: OK-WW 进程管理器，负责拉起程序与检索工作进程。
-        program: OK-WW 启动器 exe 路径。
+        program: OK-WW 启动器或便携包入口路径。
         args: 传给启动器的命令行参数。
         target: 要检索的工作进程特征。
         on_log: 流程进度回调（供 MAS 推送调度台日志）。
@@ -43,6 +73,9 @@ async def start_okww(
     Raises:
         RuntimeError: 等待超时（未启动 / 更新停滞 / 重复刷屏 / 超总上限）。
     """
+    if program.suffix == ".cmd":
+        await open_portable(manager, program, args, target)
+        return
     log_dir = program.parent / "logs"
     sources = open_launcher_logs(log_dir)
     started_at = time.time()

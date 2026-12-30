@@ -34,12 +34,8 @@ from auto_mas_core.host.utils import io as _utils_io
 
 from okww_adapter.config import OkwwUserConfig
 
-from .AutoProxy import (
-    _OKWW_REL_EXE,
-    _OKWW_REL_PYTHONW,
-    _configure_okww_launcher,
-    _update_json,
-)
+from .AutoProxy import _configure_okww_launcher, _update_json
+from .discovery import launcher_path
 from .tools.backup_archive import (
     archive_mas_runtime_backup,
     owner_for_mode,
@@ -47,9 +43,11 @@ from .tools.backup_archive import (
 )
 from .tools.config_paths import (
     _OKWW_REL_CONFIG_DIR,
+    _OKWW_REL_PYTHONW,
     _okww_config_base,
     _okww_mas_config_dir,
 )
+from .tools.startup import open_portable, worker_target
 
 logger = get_logger("OK-WW 脚本设置")
 
@@ -86,7 +84,7 @@ class ScriptConfigTask(ScriptConfigWorker):
         if root_path is None:
             raise ValueError("RootPath未配置，请检查路径设置")
         self.root_path = root_path
-        self.exe_path = self.root_path / _OKWW_REL_EXE
+        self.exe_path = launcher_path(self.root_path)
         self.script_config_path = self.root_path / _OKWW_REL_CONFIG_DIR
         target_user_id = self.cur_user_item.user_id
         mode = BASE_SHARED
@@ -168,7 +166,12 @@ class ScriptConfigTask(ScriptConfigWorker):
                 )
         logger.info(f"启动 OK-WW 设置: {self.exe_path}")
         await self.cur_user_item.set_state(status="运行")
-        await self.process_manager.open_process(self.exe_path)
+        if self.exe_path.suffix == ".cmd":
+            await open_portable(
+                self.process_manager, self.exe_path, [], worker_target(self.root_path)
+            )
+        else:
+            await self.process_manager.open_process(self.exe_path)
         self.gui_ready = True
         await self.wait_event.wait()
 
@@ -264,7 +267,9 @@ class ScriptConfigTask(ScriptConfigWorker):
         except Exception as e:
             logger.opt(exception=True).warning(f"通过进程管理器中止 OK-WW 失败: {e}")
 
-        paths = (self.exe_path, self.root_path / _OKWW_REL_PYTHONW)
+        paths = [self.root_path / _OKWW_REL_PYTHONW]
+        if self.exe_path.suffix == ".exe":
+            paths.insert(0, self.exe_path)
         for path in paths:
             try:
                 await process.kill_process(path)

@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from datetime import datetime
-from pathlib import Path
 from typing import Annotated, Any, ClassVar, Literal
 from uuid import UUID
 
@@ -44,14 +43,10 @@ from auto_mas_core.host.models_config_shared import (
     parse_legacy_bool,
 )
 from auto_mas_core.host.utils import constants as _utils_constants
-from pydantic import (
-    Field,
-    ValidationInfo,
-    field_validator,
-    model_validator,
-)
+from pydantic import Field, model_validator
 
 from .client_binding import AccountClientBinding, ClientBinding
+from .discovery import validate_root
 from .plan import OkwwPlanConfig, OkwwTaskFields
 
 
@@ -483,18 +478,14 @@ class OkwwConfig(ScriptEntry):
             default_factory=lambda: None, description="OK-WW 脚本根目录"
         )
 
-        @field_validator("root_path", mode="before")
-        @classmethod
-        def validate_root_path(
-            cls, path: str | Path | None, info: ValidationInfo
-        ) -> str | Path | None:
-            from .discovery import validate_root
-
-            if info.context and info.context.get("config_update") and path:
-                validate_root(Path(path))
-            return path
-
     info: InfoFields = Field(default_factory=InfoFields)
+
+    def validate_update(self, data: dict[str, Any]) -> OkwwConfig:
+        patch = super().validate_update(data)
+        # 仅校验主动提交的路径，离线安装不应妨碍加载旧配置或编辑其他字段。
+        if "root_path" in patch.info.model_fields_set and patch.info.root_path:
+            validate_root(patch.info.root_path)
+        return patch
 
     class RunFields(ConfigGroup):
         hard_time_limit: Annotated[

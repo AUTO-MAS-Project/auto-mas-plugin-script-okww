@@ -273,7 +273,7 @@
   "plugins.okww_adapter.panel.core.edit.okwwSwitchOff": "不切換",
   "plugins.okww_adapter.panel.core.edit.okwwSwitchOffHint": "保持遊戲目前登入的帳號，僅執行任務。",
   "plugins.okww_adapter.panel.core.edit.pickDirectory": "選擇目錄",
-  "plugins.okww_adapter.panel.core.edit.pickDirectoryHoldingOk2": "請選擇 ok-ww.exe 所在目錄",
+  "plugins.okww_adapter.panel.core.edit.pickDirectoryHoldingOk2": "請選擇 ok-ww.exe 或 ok-ww.cmd 所在目錄",
   "plugins.okww_adapter.panel.core.edit.pickImportPath": "選擇匯入路徑",
   "plugins.okww_adapter.panel.core.edit.pickResource": "請選擇資源",
   "plugins.okww_adapter.panel.core.edit.severalUsablePathsWere": "偵測到多個可用路徑，請選擇目前腳本使用的路徑",

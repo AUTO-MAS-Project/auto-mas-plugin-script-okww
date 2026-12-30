@@ -273,7 +273,7 @@
   "plugins.okww_adapter.panel.core.edit.okwwSwitchOff": "Inget byte",
   "plugins.okww_adapter.panel.core.edit.okwwSwitchOffHint": "Kör uppgifter med kontot som redan är inloggat i spelet.",
   "plugins.okww_adapter.panel.core.edit.pickDirectory": "Välj en katalog",
-  "plugins.okww_adapter.panel.core.edit.pickDirectoryHoldingOk2": "Välj mappen med ok-ww.exe",
+  "plugins.okww_adapter.panel.core.edit.pickDirectoryHoldingOk2": "Välj mappen med ok-ww.exe eller ok-ww.cmd",
   "plugins.okww_adapter.panel.core.edit.pickImportPath": "Välj importväg",
   "plugins.okww_adapter.panel.core.edit.pickResource": "Välj en resurs",
   "plugins.okww_adapter.panel.core.edit.severalUsablePathsWere": "Flera användbara sökvägar hittades — välj den som detta skript använder",

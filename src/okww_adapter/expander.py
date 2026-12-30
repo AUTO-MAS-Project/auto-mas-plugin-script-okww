@@ -26,13 +26,14 @@ from auto_mas_core.host.models_schema import (
 )
 from auto_mas_core.host.services import script_install
 from auto_mas_core.host.task_client import ClientProcess
+from auto_mas_core.host.task_proxy_helpers import push_dispatch_log
 from auto_mas_core.host.utils import LOG_TYPE_ERROR, constants, get_logger, log_box
 from auto_mas_core.services import wait_until_settled
 
+from .discovery import validate_root
 from .history import save_batch_history
 from .tools.backup_archive import archive_native_backup
 from .tools.batch_config import normalize_account_key
-from .tools.config_paths import _OKWW_REL_APP_JSON, _OKWW_REL_EXE
 from .tools.installation import NativeSnapshot, installation_access
 
 logger = get_logger("OK-WW 调度")
@@ -58,6 +59,7 @@ class OkwwExpander(UserExpander):
         self._stop_unconfirmed = False
         self._keep_native = False
         self._discard_reason = None
+        self._portable_hint = None
         self.reports = {}
         self.begin_time = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
 
@@ -96,12 +98,15 @@ class OkwwExpander(UserExpander):
             if root is not None:
                 self._access.enter_context(installation_access(root))
             return
-        if (
-            root is None
-            or not (root / _OKWW_REL_EXE).is_file()
-            or not (root / _OKWW_REL_APP_JSON).is_file()
-        ):
+        if root is None:
             raise ValueError("请先设置有效的 OK-WW 脚本路径")
+        launcher = validate_root(root)
+        if launcher.suffix == ".cmd":
+            self._portable_hint = (
+                "请在退出后运行 ok-ww-updater.cmd 手动更新脚本"
+                if (root / "ok-ww-updater.cmd").is_file()
+                else "此包未附更新器，请下载新版便携包手动更新脚本"
+            )
         self._access.enter_context(installation_access(root))
         self.snapshot = NativeSnapshot(root)
         self.snapshot.begin(root)
@@ -362,6 +367,11 @@ class OkwwExpander(UserExpander):
         try:
             if self.snapshot is not None and not self._stop_unconfirmed:
                 self.snapshot.finish(keep_native=self._keep_native)
+            if self._portable_hint:
+                # 运行时各轮日志会替换调度台正文，收尾再追加一次更新说明。
+                await push_dispatch_log(
+                    self.script_info, f"使用 OK-WW 便携版，{self._portable_hint}"
+                )
             if self._discard_reason is not None and not self._stop_unconfirmed:
                 await Publisher.send(
                     id=str(self.task_info.uid),

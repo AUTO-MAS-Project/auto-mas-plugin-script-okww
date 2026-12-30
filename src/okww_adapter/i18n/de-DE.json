@@ -273,7 +273,7 @@
   "plugins.okww_adapter.panel.core.edit.okwwSwitchOff": "Kein Wechsel",
   "plugins.okww_adapter.panel.core.edit.okwwSwitchOffHint": "Aufgaben mit dem aktuell im Spiel angemeldeten Konto ausführen.",
   "plugins.okww_adapter.panel.core.edit.pickDirectory": "Ein Verzeichnis auswählen",
-  "plugins.okww_adapter.panel.core.edit.pickDirectoryHoldingOk2": "Ordner mit ok-ww.exe auswählen",
+  "plugins.okww_adapter.panel.core.edit.pickDirectoryHoldingOk2": "Ordner mit ok-ww.exe oder ok-ww.cmd auswählen",
   "plugins.okww_adapter.panel.core.edit.pickImportPath": "Importpfad auswählen",
   "plugins.okww_adapter.panel.core.edit.pickResource": "Ressource auswählen",
   "plugins.okww_adapter.panel.core.edit.severalUsablePathsWere": "Mehrere nutzbare Pfade gefunden — wähle den Pfad für dieses Skript",

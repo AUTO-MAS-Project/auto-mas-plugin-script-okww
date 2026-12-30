@@ -273,7 +273,7 @@
   "plugins.okww_adapter.panel.core.edit.okwwSwitchOff": "No switching",
   "plugins.okww_adapter.panel.core.edit.okwwSwitchOffHint": "Run tasks with the account currently signed in to the game.",
   "plugins.okww_adapter.panel.core.edit.pickDirectory": "Pick a directory",
-  "plugins.okww_adapter.panel.core.edit.pickDirectoryHoldingOk2": "Pick the directory holding ok-ww.exe",
+  "plugins.okww_adapter.panel.core.edit.pickDirectoryHoldingOk2": "Pick the directory holding ok-ww.exe or ok-ww.cmd",
   "plugins.okww_adapter.panel.core.edit.pickImportPath": "Pick the import path",
   "plugins.okww_adapter.panel.core.edit.pickResource": "Pick a resource",
   "plugins.okww_adapter.panel.core.edit.severalUsablePathsWere": "Several usable paths were found — pick the one this script uses",
