@@ -188,56 +188,6 @@ class OkwwExpander(UserExpander):
                 raise RuntimeError("脚本进程未确认退出，后续账号已停止")
             self.snapshot.restore()
 
-    @asynccontextmanager
-    async def _lock_accounts(self, users):
-        remaining = dict.fromkeys(user.info.user_id for user in users)
-        if len(remaining) != len(users) or "default" in remaining:
-            raise ValueError("OK-WW多实例运行需要不同的真实账号")
-        last_message = None
-        while True:
-            if self.task_info.info.status == "cancelled":
-                raise asyncio.CancelledError
-            async with AsyncExitStack() as locks:
-                locked = []
-                for user in users:
-                    if user.info.user_id not in remaining:
-                        continue
-                    entry = self.resolve_user(user)
-                    if entry is None:
-                        remaining.pop(user.info.user_id)
-                        await self.record_user_state(
-                            user, status="异常", reason="账号配置已删除或替换"
-                        )
-                        continue
-                    ticket = await entry.try_lock_x(cascade=True)
-                    if ticket is None:
-                        waiting = user
-                        break
-                    locks.push_async_callback(entry.unlock, ticket)
-                    if self.resolve_user(user) is not entry:
-                        remaining.pop(user.info.user_id)
-                        await self.record_user_state(
-                            user, status="异常", reason="账号配置已删除或替换"
-                        )
-                    elif not self.can_run_user(entry):
-                        remaining.pop(user.info.user_id)
-                        await self.record_user_state(
-                            user,
-                            status="跳过",
-                            reason="账号已禁用或剩余天数不足",
-                        )
-                    else:
-                        locked.append((user, entry))
-                else:
-                    self.report_account_admission(bool(locked))
-                    yield tuple(locked)
-                    return
-            message = f"等待OK-WW批次账号「{waiting.info.name}」释放配置锁。"
-            if message != last_message:
-                await self.script_info.append_log(message + "\n")
-                last_message = message
-            await asyncio.sleep(1)
-
     async def dispatch_users(self, users):
         if (
             self.task_info.mode != TaskMode.AUTO_PROXY
@@ -245,7 +195,6 @@ class OkwwExpander(UserExpander):
         ):
             await super().dispatch_users(users)
             return
-        self.report_account_admission(False)
         async with AsyncExitStack() as group_stack:
             if self.account_group_scope is not None:
                 entries = await group_stack.enter_async_context(
@@ -255,6 +204,7 @@ class OkwwExpander(UserExpander):
                 group_stack.callback(setattr, self, "group_entries", {})
                 users = tuple(user for user in users if user.info.user_id in entries)
                 if not users:
+                    self.report_account_admission(False)
                     return
             await self._dispatch_okww_batch(users)
 
@@ -276,7 +226,7 @@ class OkwwExpander(UserExpander):
     async def _dispatch_okww_batch(self, users):
         from .BatchProxy import batch_run_arguments
 
-        async with self._lock_accounts(users) as locked:
+        async with self.lock_user_group(users) as locked:
             candidates = []
             keys = set()
             duplicate = False
