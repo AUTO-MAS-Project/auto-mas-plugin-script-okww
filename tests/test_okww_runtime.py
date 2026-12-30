@@ -452,34 +452,54 @@ async def test_okww_single_uses_worker_account_in_child_session(
 async def test_batch_uses_account_group_scope_in_child_session(
     proxy_runtime, monkeypatch
 ):
-    from contextlib import asynccontextmanager
+    from contextvars import copy_context
 
-    expander, native = proxy_runtime
-    config, script = expander.script_config, expander.script_info
-    leased_entries = {str(uid): entry for uid, entry in config.users.items()}
-    # 模拟 child_session 仅通过账号组租约提供用户配置，本地 script_config.users 为空。
-    config.users.data.clear()
-    config.users.order.clear()
-    scope_events = []
+    from app.execution_session.remote_runner import RemoteL3Runner
+    from app.execution_session.rpc_bridge import Accounts
 
-    @asynccontextmanager
-    async def fake_account_scope(user):
-        yield leased_entries.get(user.info.user_id)
+    host, native = proxy_runtime
+    config, script = host.script_config, host.script_info
+    runner = RemoteL3Runner(script, config)
+    loop = asyncio.get_running_loop()
+    host_context = copy_context()
 
-    @asynccontextmanager
-    async def fake_group_scope(users):
-        scope_events.append(("enter", [u.info.user_id for u in users]))
-        try:
-            yield dict(leased_entries)
-        finally:
-            scope_events.append(("exit",))
+    class Bridge:
+        """仅替代传输，账号组租约、配置读写和释放都由宿主执行。"""
 
-    expander.account_scope = fake_account_scope
-    expander.account_group_scope = fake_group_scope
+        statistics = set()
+
+        async def dispatch(self, method, data):
+            # 宿主在同一上下文中取得账号锁并写回结果。
+            return await asyncio.create_task(
+                runner.dispatch(method, data), context=host_context
+            )
+
+        def submit(self, method, data):
+            return asyncio.run_coroutine_threadsafe(self.dispatch(method, data), loop)
+
+        async def call(self, method, **data):
+            return await asyncio.wrap_future(self.submit(method, data))
+
+        def call_sync(self, method, data):
+            return self.submit(method, data).result(timeout=5)
+
+        def close_owner(self, epoch, owner):
+            self.call_sync("cfg.close_owner", {"epoch": epoch, "owner": owner})
+
+    # 分身只能通过租约取得账号。直接提供未加锁的对象会掩盖批次重复取锁。
+    payload = await config.to_dict()
+    payload.pop("users")
+    child = OkwwConfig.build(uid=config.uid, payload=payload)
+    await child.activate()
+    expander = OkwwExpander(script, child)
+    leases = Accounts(Bridge(), OkwwUserConfig)
+    expander.account_scope = leases.open
+    expander.account_group_scope = leases.group
 
     rounds = []
 
     async def upstream(*args, **kwargs):
+        assert all(entry.is_locked for entry in config.users.values())
         accounts = json.loads((native / "MultiAccountConfig.json").read_text())[
             "accounts"
         ]
@@ -492,15 +512,16 @@ async def test_batch_uses_account_group_scope_in_child_session(
         write_success_log(native)
 
     monkeypatch.setattr(AutoProxy, "start_okww", upstream)
-    await asyncio.wait_for(expander.run(), timeout=25)
+    await asyncio.to_thread(asyncio.run, asyncio.wait_for(expander.run(), timeout=25))
     assert expander.error is None
     assert rounds == [["A", "B"]]
     assert [(user.name, user.status) for user in script.users.values()] == [
         ("A", "完成"),
         ("B", "完成"),
     ]
-    assert expander.group_entries == {}
-    assert [event[0] for event in scope_events] == ["enter", "exit"]
+    assert not child.users and not expander.group_entries
+    assert [entry.data.proxy_times for entry in config.users.values()] == [1, 1]
+    assert not any(entry.is_locked for entry in config.users.values())
 
 
 @pytest.mark.asyncio
